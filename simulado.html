@@ -5879,7 +5879,13 @@ label.sdcam { display: inline-block; }
               rp.appendChild(mk(docX, "noProof"));
               r.appendChild(rp);
               r.appendChild(desenho(docX, f.id, ++idDoc, "Foto " + i, cx, cy));
-              if (i) p.appendChild(run(docX, " "));
+              if (i) {
+                // espaço pequeno (4 pt) entre as fotos: ficam próximas, sem encostar
+                const rp2 = mk(docX, "rPr");
+                rp2.appendChild(mk(docX, "sz", { val: "8" }));
+                rp2.appendChild(mk(docX, "szCs", { val: "8" }));
+                p.appendChild(run(docX, " ", rp2));
+              }
               p.appendChild(r);
             });
             if (cap && eh(cap, "p")) {
