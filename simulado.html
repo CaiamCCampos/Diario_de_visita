@@ -684,6 +684,7 @@ label.sdcam { display: inline-block; }
 .sdlb{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:99;display:flex;flex-direction:column;align-items:center;justify-content:center}
 .sdlb img{max-width:96vw;max-height:80vh;object-fit:contain}.sdlb .lbb{display:flex;gap:10px;margin-top:12px}
 .sdf img{cursor:zoom-in}
+.sddev{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0 4px}.sddev img,.sddev .sdph{width:64px;height:48px;object-fit:cover;border-radius:6px;border:1px solid var(--l);font-size:10px;line-height:48px;text-align:center;color:var(--d)}.sddev .sdcam{margin:0}
 .sdtopo .top{flex-wrap:wrap;gap:6px}.sdtopo h3{margin:4px 0 0;font-size:16px}
 .sdbar{display:flex;gap:8px;margin:6px 0}.sdbar input{flex:1}
 .b.on{background:#1d4ed8;color:#fff}
@@ -3736,7 +3737,7 @@ label.sdcam { display: inline-block; }
           const fs = Array.from(t0.files || []);
           t0.value = "";
           S.sdFab = false;
-          sdFotoAdd(t0.dataset.sdfoto, fs, "gal" in t0.dataset);
+          sdFotoAdd(t0.dataset.sdfoto, fs, "gal" in t0.dataset, t0.dataset.sddev);
           return;
         }
         if (S.sd) {
@@ -5817,6 +5818,68 @@ label.sdcam { display: inline-block; }
             idDoc = 90000;
           const novos = [],
             rid = {};
+          const TW = 4535; // largura de cada coluna (8 cm em twips; as duas somam a largura útil da página)
+          function tabelaFotos(itens, capModelo) {
+            const W = `xmlns:w="${WNS}"`;
+            const semBorda = ["top", "left", "bottom", "right", "insideH", "insideV"].map((b) => `<w:${b} w:val="nil"/>`).join("");
+            const tbl = new DOMParser().parseFromString(
+              `<w:tbl ${W}><w:tblPr><w:tblW w:w="${2 * TW}" w:type="dxa"/><w:jc w:val="center"/><w:tblBorders>${semBorda}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="57" w:type="dxa"/><w:right w:w="57" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="${TW}"/><w:gridCol w:w="${TW}"/></w:tblGrid></w:tbl>`,
+              "application/xml",
+            ).documentElement;
+            const t = docX.importNode(tbl, true);
+            for (let i = 0; i < itens.length; i += 2) {
+              const tr = mk(docX, "tr"),
+                trPr = mk(docX, "trPr");
+              trPr.appendChild(mk(docX, "cantSplit"));
+              tr.appendChild(trPr);
+              for (const f of [itens[i], itens[i + 1]]) {
+                const tc = mk(docX, "tc"),
+                  tcPr = mk(docX, "tcPr");
+                tcPr.appendChild(mk(docX, "tcW", { w: String(TW), type: "dxa" }));
+                tcPr.appendChild(mk(docX, "vAlign", { val: "bottom" }));
+                tc.appendChild(tcPr);
+                if (f) {
+                  const pi = mk(docX, "p"),
+                    pp = mk(docX, "pPr");
+                  pp.appendChild(mk(docX, "keepNext"));
+                  pp.appendChild(mk(docX, "spacing", { before: "120", after: "0" }));
+                  pp.appendChild(mk(docX, "jc", { val: "center" }));
+                  pi.appendChild(pp);
+                  const k2 = Math.min((7.6 * CM) / f.w, (5.5 * CM) / f.h);
+                  const r = mk(docX, "r"),
+                    rp = mk(docX, "rPr");
+                  rp.appendChild(mk(docX, "noProof"));
+                  r.appendChild(rp);
+                  r.appendChild(desenho(docX, f.id, ++idDoc, "Foto", Math.round(f.w * k2), Math.round(f.h * k2)));
+                  pi.appendChild(r);
+                  tc.appendChild(pi);
+                  const cp = capModelo.cloneNode(true);
+                  Array.from(cp.childNodes).forEach((c) => {
+                    if (!eh(c, "pPr")) cp.removeChild(c);
+                  });
+                  cp.setAttribute("data-leg", f.leg);
+                  tc.appendChild(cp);
+                } else tc.appendChild(mk(docX, "p"));
+                tr.appendChild(tc);
+              }
+              t.appendChild(tr);
+            }
+            return t;
+          }
+          const ridPar = {};
+          for (const k of Object.keys(d.pares || {}))
+            ridPar[k] = (d.pares[k] || []).map((f) => {
+              nImg++;
+              const arq = `sdai_${nImg}.jpg`,
+                id = "rIdSdai" + nImg;
+              novos.push([arq, f.bytes]);
+              const r = rels.createElementNS(relRoot.namespaceURI, "Relationship");
+              r.setAttribute("Id", id);
+              r.setAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image");
+              r.setAttribute("Target", "media/" + arq);
+              relRoot.appendChild(r);
+              return { id, w: f.w, h: f.h, leg: f.leg };
+            });
           for (const k of Object.keys(d.fotos || {}))
             rid[k] = (d.fotos[k] || []).map((f) => {
               nImg++;
@@ -5833,6 +5896,10 @@ label.sdcam { display: inline-block; }
           for (const p of els(body, "p")) {
             const mm = textoP(p).match(/^\[\[F:(\w+)\]\]$/);
             if (!mm) continue;
+            // fotos ligadas a dispositivos: tabela sem bordas, 2 fotos por linha, legenda embaixo de cada uma
+            const c00 = p.nextElementSibling;
+            if ((ridPar[mm[1]] || []).length && c00 && eh(c00, "p") && /^\s*Figura/i.test(textoP(c00)))
+              p.parentNode.insertBefore(tabelaFotos(ridPar[mm[1]], c00), p);
             // (1ª passada) grupos extras do mesmo lugar (ex.: fotos de corrente): copia a figura logo abaixo
             const c0 = p.nextElementSibling;
             if (c0 && eh(c0, "p") && /^\s*Figura/i.test(textoP(c0))) {
@@ -6118,7 +6185,7 @@ label.sdcam { display: inline-block; }
           im.src = url;
         });
       }
-      async function sdFotoAdd(k, arquivos, galeria) {
+      async function sdFotoAdd(k, arquivos, galeria, dev) {
         const e = S.sd;
         if (!e || !sdEditavel() || !arquivos.length) return;
         let falhas = 0;
@@ -6128,7 +6195,7 @@ label.sdcam { display: inline-block; }
               id = "f_" + e.id + "_" + uid();
             if (S.sd !== e) return; // saiu do ensaio no meio do caminho
             sdPoeFoto(id, r.bytes);
-            (e.fotos[k] = e.fotos[k] || []).push({ id, w: r.w, h: r.h, med: sdMedPadrao(k), hora: (S.sdHora && S.sdHora[k]) || (galeria && f.lastModified ? horaDe(new Date(f.lastModified)) : horaAgora()) });
+            (e.fotos[k] = e.fotos[k] || []).push({ id, w: r.w, h: r.h, med: sdMedPadrao(k), dev: dev != null && dev !== "" ? String(dev) : "", hora: (S.sdHora && S.sdHora[k]) || (galeria && f.lastModified ? horaDe(new Date(f.lastModified)) : horaAgora()) });
             gravar(SDGRANDE, id, { id, tipo: "foto", ensaioId: e.id, clienteId: e.clienteId, equipeId: e.equipeId || "", b64: paraB64(r.bytes), criadoEm: Date.now() });
           } catch (err) {
             console.error(err);
@@ -6155,9 +6222,22 @@ label.sdcam { display: inline-block; }
           D = bd(e.data);
         const comData = (rows) => (rows || []).map((r) => [r[0] ? `${D} – ${r[0]}h` : D, ...r.slice(1)]);
         const fotos = {},
-          legendas = {};
+          legendas = {},
+          pares = {};
         for (const s of I.slots) {
-          const l = (e.fotos[s.k] || []).filter((f) => bytesDe[f.id]);
+          const l0 = (e.fotos[s.k] || []).filter((f) => bytesDe[f.id]);
+          // fotos ligadas a um dispositivo pontual: saem 2 por linha, cada uma com a legenda do dispositivo
+          const evk = SD_FOTO_EV[s.k],
+            ligada = (f) => evk && f.dev !== "" && f.dev != null && (e.ev[evk] || [])[+f.dev];
+          const lig = l0.filter(ligada).sort((a, b) => +a.dev - +b.dev);
+          if (lig.length)
+            pares[s.k] = lig.map((f) => ({
+              bytes: bytesDe[f.id],
+              w: f.w,
+              h: f.h,
+              leg: `${SD_DEV_TIT[s.k] || "Dispositivo"} – ${sdDevNome(evk, e.ev[evk][+f.dev]) || "item " + (+f.dev + 1)}, ${D}${f.hora ? " – " + f.hora + "h" : ""}`,
+            }));
+          const l = l0.filter((f) => !ligada(f));
           const desc0 = String(e.leg[s.k] || s.tit || "").trim();
           // fotos separadas por medição (tensão / corrente): cada grupo vira uma figura com a sua legenda
           const ordem = [];
@@ -6191,6 +6271,7 @@ label.sdcam { display: inline-block; }
           ev: { ...e.ev, acion: comData(e.ev.acion), det: comData(e.ev.det), mod: comData(e.ev.mod), nc: comData(e.ev.nc) },
           fotos,
           legendas,
+          pares,
         };
       }
       /* ---- tela: ensaio ---- */
@@ -6249,6 +6330,26 @@ label.sdcam { display: inline-block; }
         inter: () => ["", "", "", "", "", ""],
       };
       const SD_FOTO = { alim: "centrais", lacos: "laços", sirenes: "laço das sirenes", acion: "acionadores", det: "detectores", catracas: "catracas", elev: "elevadores", repet: "repetidora", press: "pressurização" };
+      // fotos ligadas a um dispositivo pontual: lugar da foto -> lista de eventos de onde vem o dispositivo
+      const SD_FOTO_EV = { acion: "acion", det: "det", catracas: "mod", elev: "mod", repet: "rep" };
+      const SD_DEV_TIT = { acion: "Acionador manual", det: "Detector", catracas: "Catraca", elev: "Elevador", repet: "Repetidora" };
+      function sdDevNome(evk, r) {
+        if (!r) return "";
+        const tag = String((evk === "rep" ? r[1] : r[5]) || "").trim(),
+          loc = String((evk === "rep" ? r[4] : r[6]) || "").trim(),
+          end = evk === "rep" ? "" : String(r[4] || "").trim();
+        return [tag || (end ? "End. " + end : ""), loc].filter(Boolean).join(" – ");
+      }
+      // em que lugar de foto cai a foto tirada a partir de uma linha de eventos
+      function sdSlotDoEv(evk, r) {
+        const tem = (x) => S.sdB && S.sdB.info.slots.some((y) => y.k === x);
+        const op = Object.keys(SD_FOTO_EV).filter((x) => SD_FOTO_EV[x] === evk && tem(x));
+        if (op.length < 2) return op[0] || "";
+        const t = (r || []).join(" ").toUpperCase();
+        if (/CATRACA/.test(t) && op.includes("catracas")) return "catracas";
+        if (/ELEV/.test(t) && op.includes("elev")) return "elev";
+        return op[0];
+      }
       const SD_SEG = { dlSdEst: ["OK", "Falha", "-"], dlSdSup: ["Trouble", "Normal", "-"], dlSdSat: ["Satisfatório", "Insatisfatório"] };
       const sdIn = (p, l, w, tipo, dica) => {
         if (SD_SEG[tipo]) {
@@ -6381,9 +6482,16 @@ label.sdcam { display: inline-block; }
           .map((r, i) =>
             q && !r.join(" ").toLowerCase().includes(q)
               ? ""
-              : `<div class="eq sdl"><div class="sdg">${SD_COLS[k].map(([j, t, w, tp]) => sdIn(`sd.ev.${k}.${i}.${j}`, t, w, tp)).join("")}</div><button class="b o s" data-a="sdRm" data-k="${k}" data-i="${i}">remover</button></div>`,
+              : `<div class="eq sdl"><div class="sdg">${SD_COLS[k].map(([j, t, w, tp]) => sdIn(`sd.ev.${k}.${i}.${j}`, t, w, tp)).join("")}</div>${sdDevFotos(k, i, r)}<button class="b o s" data-a="sdRm" data-k="${k}" data-i="${i}">remover</button></div>`,
           )
           .join("");
+      }
+      // fotos do próprio dispositivo (pontuais): tirar / galeria direto na linha, já ligadas a ele
+      function sdDevFotos(k, i, r) {
+        const sk = sdSlotDoEv(k, r);
+        if (!sk) return "";
+        const fs = (S.sd.fotos[sk] || []).filter((f) => String(f.dev ?? "") === String(i));
+        return `<div class="sddev"><span class="sm">${fs.length ? `<span class="chip ok">${fs.length} foto${fs.length > 1 ? "s" : ""}</span>` : '<span class="chip warn">sem foto</span>'}</span>${fs.map((f) => sdThumb(f)).join("")}<label class="b s sdcam">Tirar foto<input type="file" accept="image/*" capture="environment" data-sdfoto="${sk}" data-sddev="${i}" hidden></label><label class="b o s sdcam">Galeria<input type="file" accept="image/*" multiple data-sdfoto="${sk}" data-sddev="${i}" data-gal hidden></label></div>`;
       }
       function sdLista(k, vazio) {
         const l = S.sd.ev[k];
@@ -6400,13 +6508,21 @@ label.sdcam { display: inline-block; }
           return desc.replace(/tens[aã]o(\s+e\s+corrente)?|corrente/i, (m) => (/^[A-ZÁ]/.test(m) ? nome[0].toUpperCase() + nome.slice(1) : nome));
         return desc ? `${desc} – ${nome}` : `Medição de ${nome}`;
       }
+      function sdDevSel(k, i, f) {
+        const evk = SD_FOTO_EV[k],
+          l = S.sd.ev[evk] || [],
+          cur = String(f.dev ?? "");
+        return `<select ${at(`sd.fotos.${k}.${i}.dev`)} title="Dispositivo desta foto"><option value="">Dispositivo: —</option>${l
+          .map((r, j) => `<option value="${j}"${String(j) === cur ? " selected" : ""}>${esc((r[0] && evk !== "rep" ? r[0] + " " : "") + (sdDevNome(evk, r) || "Item " + (j + 1)))}</option>`)
+          .join("")}</select>`;
+      }
       function sdFotos(k) {
         const e = S.sd,
           s = S.sdB && S.sdB.info.slots.find((x) => x.k === k);
         if (!s) return "";
         const fs = e.fotos[k] || [];
         return `<div class="sdfotos"><div class="sm"><b>Fotos${SD_FOTO[k] ? " – " + SD_FOTO[k] : ""}</b>${fs.length ? ` <span class="chip">${fs.length}</span>` : ' <span class="chip warn"> sem foto</span>'}</div>
-    <div class="sdthumbs">${fs.map((f, i) => `<div class="sdf">${sdThumb(f)}<label class="sdhl">Hora</label><input type="time" ${at(`sd.fotos.${k}.${i}.hora`)} value="${esc(f.hora)}" title="Hora da foto"><select ${at(`sd.fotos.${k}.${i}.med`)} title="O que esta foto mede">${SD_MED.map(([v, t]) => `<option value="${v}"${v === sdMedDe(k, f) ? " selected" : ""}>${t}</option>`).join("")}</select><button class="b o s" data-a="sdFotoDel" data-k="${k}" data-i="${i}" title="Remover a foto">×</button></div>`).join("")}</div>
+    <div class="sdthumbs">${fs.map((f, i) => `<div class="sdf">${sdThumb(f)}<label class="sdhl">Hora</label><input type="time" ${at(`sd.fotos.${k}.${i}.hora`)} value="${esc(f.hora)}" title="Hora da foto">${SD_FOTO_EV[k] ? sdDevSel(k, i, f) : `<select ${at(`sd.fotos.${k}.${i}.med`)} title="O que esta foto mede">${SD_MED.map(([v, t]) => `<option value="${v}"${v === sdMedDe(k, f) ? " selected" : ""}>${t}</option>`).join("")}</select>`}<button class="b o s" data-a="sdFotoDel" data-k="${k}" data-i="${i}" title="Remover a foto">×</button></div>`).join("")}</div>
     <div class="sdhn"><label>Hora das próximas fotos (opcional)</label><input type="time" ${at(`sdHora.${k}`)} value="${esc((S.sdHora && S.sdHora[k]) || "")}"><span class="sm">Vazio = a hora em que a foto foi tirada. Depois de anexada, dá para ajustar a hora de cada foto.</span></div><label class="b sdcam">Tirar foto<input type="file" accept="image/*" capture="environment" data-sdfoto="${k}" hidden></label><label class="b o sdcam">Galeria<input type="file" accept="image/*" multiple data-sdfoto="${k}" data-gal hidden></label>
     <div class="sdg">${sdIn("sd.leg." + k, "Legenda (a data e a hora de cada foto entram sozinhas)", 6)}</div></div>`;
       }
@@ -6973,7 +7089,17 @@ label.sdcam { display: inline-block; }
         },
         sdRm(el) {
           if (!sdEditavel()) return;
-          S.sd.ev[el.dataset.k].splice(+el.dataset.i, 1);
+          const rk = el.dataset.k,
+            ri = +el.dataset.i;
+          S.sd.ev[rk].splice(ri, 1);
+          for (const sk of Object.keys(SD_FOTO_EV))
+            if (SD_FOTO_EV[sk] === rk)
+              (S.sd.fotos[sk] || []).forEach((f) => {
+                if (f.dev === "" || f.dev == null) return;
+                const d = +f.dev;
+                if (d === ri) f.dev = "";
+                else if (d > ri) f.dev = String(d - 1);
+              });
           afterChange("sd");
           render();
         },
