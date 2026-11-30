@@ -14,9 +14,12 @@ python3 - <<'PY'
 import json,re,sys
 s=open('atual.rules').read().rstrip()
 b=open('bloco.rules').read().rstrip()
-m=re.search(r'match\s+(/\w+/)', b)
-if m and re.search(r'match\s+'+re.escape(m.group(1)), s):
-    print('JA EXISTE: a colecao', m.group(1), 'ja esta nas regras publicadas. Nada foi alterado.'); sys.exit(2)
+cols=[c for c in re.findall(r'^\s*match\s+/(\w+)/\{', b, re.M) if c!='databases']
+for c in cols:
+    if re.search(r'^\s*match\s+/'+re.escape(c)+r'/\{', s, re.M):
+        print('JA EXISTE: a colecao', c, 'ja esta nas regras publicadas. Nada foi alterado.'); sys.exit(2)
+if not cols:
+    print('O bloco nao tem nenhuma colecao. Nada foi alterado.'); sys.exit(4)
 for f in re.findall(r'\b(\w+)\(\)', b):
     if f in ('logado','ehAdmin','invAtivo','invPerfil') and not re.search(r'function\s+'+f+r'\s*\(', s):
         print('FALTA a funcao', f, 'nas regras publicadas. Nada foi alterado.'); sys.exit(3)
