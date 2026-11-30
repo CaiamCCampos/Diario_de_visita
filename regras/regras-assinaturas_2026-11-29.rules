@@ -1,0 +1,16 @@
+    // Arquivo: regras-assinaturas_2026-11-29.rules
+    // Criado em: 29/11/2026
+    // Conteúdo: coleção assinaturas/{uid} (imagem da assinatura usada no Word do simulado)
+    // Onde colar: dentro de "match /databases/{database}/documents { ... }", junto dos outros blocos,
+    //             ainda antes das duas últimas chaves do arquivo de regras. Depois clique em Publicar.
+    // Usa as funções logado() e ehAdmin() das regras do diário.
+    // Todos os usuários ativos leem (para o Word sair com a assinatura do supervisor e dos colegas);
+    // cada um grava/apaga só a sua; o administrador pode gravar/apagar a de qualquer um.
+    match /assinaturas/{uid} {
+      allow read: if logado();
+      allow create, update: if logado() && (request.auth.uid == uid || ehAdmin())
+        && request.resource.data.uid == uid
+        && request.resource.data.img is string && request.resource.data.img.size() < 700000;
+      allow delete: if logado() && (request.auth.uid == uid || ehAdmin());
+    }
+    // ================= fim de assinaturas =================

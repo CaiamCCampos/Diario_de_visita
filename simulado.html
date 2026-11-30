@@ -685,6 +685,7 @@ label.sdcam { display: inline-block; }
 .sdlb{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:99;display:flex;flex-direction:column;align-items:center;justify-content:center}
 .sdlb img{max-width:96vw;max-height:80vh;object-fit:contain}.sdlb .lbb{display:flex;gap:10px;margin-top:12px}
 .sdf img{cursor:zoom-in}
+.sdass{display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--l)}.sdassimg{width:150px;height:56px;display:flex;align-items:center;justify-content:center;background:#fff;border:1px solid var(--l);border-radius:6px}.sdassimg img{max-width:146px;max-height:52px}.sdass .sdcam{margin:4px 4px 0 0}
 .sddev{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0 4px}.sddev img,.sddev .sdph{width:64px;height:48px;object-fit:cover;border-radius:6px;border:1px solid var(--l);font-size:10px;line-height:48px;text-align:center;color:var(--d)}.sddev .sdcam{margin:0}
 .sdtopo .top{flex-wrap:wrap;gap:6px}.sdtopo h3{margin:4px 0 0;font-size:16px}
 .sdbar{display:flex;gap:8px;margin:6px 0}.sdbar input{flex:1}
@@ -3734,6 +3735,12 @@ label.sdcam { display: inline-block; }
       );
       document.addEventListener("change", (e) => {
         const t0 = e.target;
+        if (t0.dataset && t0.dataset.assin) {
+          const f = (t0.files || [])[0];
+          t0.value = "";
+          sdAssinEnvia(t0.dataset.assin, t0.dataset.assnome || "", f);
+          return;
+        }
         if (t0.dataset && t0.dataset.sdfoto) {
           const fs = Array.from(t0.files || []);
           t0.value = "";
@@ -5963,6 +5970,67 @@ label.sdcam { display: inline-block; }
               cap.setAttribute("data-leg", (d.legendas || {})[k] || "");
             }
           }
+          // assinaturas (imagem) acima das linhas "______" do fim do documento; um bloco por executante
+          if (d.assin && d.assin.length) {
+            const chave = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z ]+/g, " ").trim().split(/\s+/).filter(Boolean);
+            const mesmo = (a, b) => {
+              const x = chave(a),
+                y = chave(b);
+              if (!x.length || !y.length) return false;
+              if (x.join(" ") === y.join(" ")) return true;
+              return x[0] === y[0] && x[x.length - 1] === y[y.length - 1];
+            };
+            const linhaAss = (p) => eh(p, "p") && /^\s*_{8,}\s*$/.test(textoP(p));
+            // executantes extras: copia o par "linha + nome" do executante para cada um
+            const exs = (d.exec || []).map((x) => String(x || "").trim()).filter(Boolean);
+            for (const p of els(body, "p")) {
+              const nm = p.nextElementSibling;
+              if (!linhaAss(p) || !nm || !eh(nm, "p") || !/\(Executante\b/i.test(textoP(nm))) continue;
+              let depois = nm;
+              for (const outro of exs.slice(1)) {
+                const esp = mk(docX, "p"),
+                  l2 = p.cloneNode(true),
+                  n2 = nm.cloneNode(true);
+                trocaP(n2, /^\s*[^(]+(?=\()/, () => outro + " ");
+                depois.parentNode.insertBefore(esp, depois.nextSibling);
+                esp.parentNode.insertBefore(l2, esp.nextSibling);
+                l2.parentNode.insertBefore(n2, l2.nextSibling);
+                depois = n2;
+              }
+              break;
+            }
+            let nSig = 0;
+            for (const p of els(body, "p")) {
+              const nm = p.nextElementSibling;
+              if (!linhaAss(p) || !nm || !eh(nm, "p")) continue;
+              const quem = textoP(nm).replace(/\(.*$/, "").replace(/\.\s*$/, "").trim();
+              const a = d.assin.find((x) => mesmo(x.nome, quem));
+              if (!a) continue;
+              nSig++;
+              const arq = `assin_${nSig}.png`,
+                id = "rIdAssin" + nSig;
+              novos.push([arq, a.bytes]);
+              const r0 = rels.createElementNS(relRoot.namespaceURI, "Relationship");
+              r0.setAttribute("Id", id);
+              r0.setAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image");
+              r0.setAttribute("Target", "media/" + arq);
+              relRoot.appendChild(r0);
+              const k3 = Math.min((6 * CM) / a.w, (1.8 * CM) / a.h);
+              const pi = mk(docX, "p"),
+                pp = mk(docX, "pPr");
+              pp.appendChild(mk(docX, "keepNext"));
+              pp.appendChild(mk(docX, "spacing", { before: "0", after: "0" }));
+              pp.appendChild(mk(docX, "jc", { val: "center" }));
+              pi.appendChild(pp);
+              const r = mk(docX, "r");
+              r.appendChild(desenho(docX, id, ++idDoc, "Assinatura", Math.round(a.w * k3), Math.round(a.h * k3)));
+              pi.appendChild(r);
+              // ocupa o parágrafo vazio logo acima da linha, para não empurrar o resto da página
+              const ant = p.previousElementSibling;
+              if (ant && eh(ant, "p") && !textoP(ant).trim() && !ant.getElementsByTagNameNS(WNS, "drawing").length) ant.parentNode.removeChild(ant);
+              p.parentNode.insertBefore(pi, p);
+            }
+          }
           // numeração das figuras: capítulo-sequência, como no original
           let cap1 = 0,
             nfig = 0;
@@ -5994,7 +6062,10 @@ label.sdcam { display: inline-block; }
           grava(relsN, rels);
           novos.forEach(([n, b]) => zip.file("word/media/" + n, b));
           const ct = await zip.file("[Content_Types].xml").async("string");
-          if (!/Extension="jpg"/i.test(ct)) zip.file("[Content_Types].xml", ct.replace(/<Default /, '<Default Extension="jpg" ContentType="image/jpeg"/><Default '));
+          let ct2 = ct;
+          if (!/Extension="jpg"/i.test(ct2)) ct2 = ct2.replace(/<Default /, '<Default Extension="jpg" ContentType="image/jpeg"/><Default ');
+          if (!/Extension="png"/i.test(ct2)) ct2 = ct2.replace(/<Default /, '<Default Extension="png" ContentType="image/png"/><Default ');
+          if (ct2 !== ct) zip.file("[Content_Types].xml", ct2);
           return zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
         }
         // datas (dd/mm/aaaa) que aparecem no texto do Word, com a quantidade de vezes: serve para conferir se sobrou alguma data antiga
@@ -6277,6 +6348,7 @@ label.sdcam { display: inline-block; }
           fotos,
           legendas,
           pares,
+          assin: (S.assin || []).filter((a) => a.img).map((a) => ({ nome: a.nome, w: a.w, h: a.h, bytes: deB64(String(a.img).split(",")[1] || "") })),
         };
       }
       /* ---- tela: ensaio ---- */
@@ -6738,6 +6810,7 @@ label.sdcam { display: inline-block; }
                 .catch(() => faltou++),
             ),
           );
+        await sdAssinCarrega(true);
         const out = await SDAI.gerar(tpl, sdDadosWord(e, b, bytesDe), JSZip);
         return { out, faltou, nome: `${nomeArquivo(c.unidade)}_RSDAI_${bd(e.data).replace(/\//g, "_")}.docx` };
       }
@@ -7000,7 +7073,134 @@ label.sdcam { display: inline-block; }
     <p class="sm">“Cancelar e voltar ao diário” não apaga nada: o simulado fica em andamento e você continua depois pelo botão “Realizar simulado”. Enquanto estiver em andamento dá para excluir (para refazer do zero); se já encerrou, toque em Reabrir primeiro.</p>
     <p class="sm">Ao encerrar, o Word fica guardado na aba Simulados do diário e os valores de hoje passam a ser o “ensaio anterior” do próximo. As notas e os textos da conclusão saem como no documento anterior: ajuste no Word se precisar.</p>`,
         );
-        return sdTopo() + '<div class="aux">' + aviso + ro(cab, edita && aberto) + datas + acoes + sdProx() + "</div>";
+        return sdTopo() + '<div class="aux">' + aviso + ro(cab, edita && aberto) + sdAssinCard(e) + datas + acoes + sdProx() + "</div>";
+      }
+      /* ---- assinaturas (imagem) ----
+         Coleção "assinaturas/{uid}": { uid, nome, img (PNG em base64, fundo transparente), w, h, atualizadaEm }.
+         Cada um envia a sua; o administrador pode enviar/trocar a de qualquer usuário. */
+      async function sdAssinCarrega(forca) {
+        if (S.assin && !forca) return S.assin;
+        if (S._assinP && !forca) return S._assinP;
+        S._assinP = DB.list("assinaturas")
+          .then((l) => (S.assin = l))
+          .catch((err) => {
+            console.error(err);
+            return (S.assin = S.assin || []);
+          })
+          .finally(() => (S._assinP = null));
+        return S._assinP;
+      }
+      const sdAssinDe = (uid) => (S.assin || []).find((a) => a.uid === uid && a.img);
+      const sdAssinNome = (nome) => {
+        const k = (t) => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z ]+/g, " ").trim().split(/\s+/).filter(Boolean);
+        const y = k(nome);
+        return (S.assin || []).find((a) => {
+          const x = k(a.nome);
+          return a.img && x.length && y.length && (x.join(" ") === y.join(" ") || (x[0] === y[0] && x[x.length - 1] === y[y.length - 1]));
+        });
+      };
+      function sdAssinLinha(uid, nome, podeMexer) {
+        const a = sdAssinDe(uid);
+        return `<div class="sdass"><div class="sdassimg">${a ? `<img src="${a.img}" alt="Assinatura de ${esc(nome)}">` : '<span class="sm">sem assinatura</span>'}</div><div><b>${esc(nome)}</b>${
+          podeMexer
+            ? `<div><label class="b s sdcam">${a ? "Trocar imagem" : "Enviar imagem"}<input type="file" accept="image/*" data-assin="${esc(uid)}" data-assnome="${esc(nome)}" hidden></label>${a ? `<button class="b o s" data-a="sdAssinDel" data-uid="${esc(uid)}">Remover</button>` : ""}</div>`
+            : ""
+        }</div></div>`;
+      }
+      function sdAssinCard(e) {
+        if (!S.assin) {
+          sdAssinCarrega().then(() => S.sd && render());
+          return card("Assinaturas", '<p class="sm">Carregando…</p>');
+        }
+        const adm = pode("usuarios.gerir");
+        if (adm && !S.usuarios) carregaUsuarios();
+        const nomes = [...(e.exec || []), e.resp].map((x) => String(x || "").trim()).filter(Boolean);
+        const status = nomes.length
+          ? nomes.map((n) => `<span class="chip ${sdAssinNome(n) ? "ok" : "warn"}">${esc(n)}: ${sdAssinNome(n) ? "assinatura ok" : "sem assinatura"}</span>`).join(" ")
+          : '<span class="sm">Preencha os técnicos e o responsável em "Dados do simulado".</span>';
+        const meus = sdAssinLinha(S.user.uid, S.me.nome || "Você", true);
+        const outros =
+          adm && S.usuarios
+            ? `<details class="eq" style="margin-top:8px"><summary><b>Assinaturas dos outros usuários</b></summary>${S.usuarios
+                .filter((u) => u.uid !== S.user.uid && u.ativo !== false)
+                .map((u) => sdAssinLinha(u.uid, u.nome || u.email, true))
+                .join("")}</details>`
+            : "";
+        return card(
+          "Assinaturas",
+          `<p class="sm">A assinatura de cada técnico e do responsável entra sozinha no Word, acima da linha de assinatura, pelo nome. Use uma imagem da assinatura em fundo branco (foto ou escaneada); o fundo branco é tirado sozinho.</p>
+    <div style="margin:6px 0">${status}</div>
+    <p class="sm" style="margin-top:8px"><b>Minha assinatura</b></p>${meus}${outros}`,
+        );
+      }
+      // imagem -> PNG com fundo transparente, recortado na assinatura
+      async function sdAssinPrepara(file) {
+        const url = URL.createObjectURL(file);
+        try {
+          const img = await new Promise((ok, no) => {
+            const i = new Image();
+            i.onload = () => ok(i);
+            i.onerror = () => no(new Error("Não consegui abrir a imagem."));
+            i.src = url;
+          });
+          const k = Math.min(1, 900 / img.width, 400 / img.height);
+          const W = Math.max(1, Math.round(img.width * k)),
+            H = Math.max(1, Math.round(img.height * k));
+          const c = document.createElement("canvas");
+          c.width = W;
+          c.height = H;
+          const g = c.getContext("2d");
+          g.drawImage(img, 0, 0, W, H);
+          const px = g.getImageData(0, 0, W, H),
+            dt = px.data;
+          let x0 = W,
+            y0 = H,
+            x1 = -1,
+            y1 = -1;
+          for (let y = 0; y < H; y++)
+            for (let x = 0; x < W; x++) {
+              const o = (y * W + x) * 4,
+                lum = 0.299 * dt[o] + 0.587 * dt[o + 1] + 0.114 * dt[o + 2];
+              if (dt[o + 3] < 20 || lum > 190) dt[o + 3] = 0;
+              else {
+                if (lum > 120) dt[o + 3] = Math.round(dt[o + 3] * (190 - lum) / 70);
+                if (x < x0) x0 = x;
+                if (x > x1) x1 = x;
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
+              }
+            }
+          if (x1 < 0) throw new Error("Não encontrei a assinatura na imagem (ela está muito clara?).");
+          g.putImageData(px, 0, 0);
+          const m = 6;
+          x0 = Math.max(0, x0 - m);
+          y0 = Math.max(0, y0 - m);
+          x1 = Math.min(W - 1, x1 + m);
+          y1 = Math.min(H - 1, y1 + m);
+          const c2 = document.createElement("canvas");
+          c2.width = x1 - x0 + 1;
+          c2.height = y1 - y0 + 1;
+          c2.getContext("2d").drawImage(c, x0, y0, c2.width, c2.height, 0, 0, c2.width, c2.height);
+          return { img: c2.toDataURL("image/png"), w: c2.width, h: c2.height };
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      }
+      async function sdAssinEnvia(uid, nome, file) {
+        if (!file) return;
+        if (uid !== S.user.uid && !pode("usuarios.gerir")) return toast("Só o administrador pode trocar a assinatura de outra pessoa.");
+        try {
+          const r = await sdAssinPrepara(file);
+          if (r.img.length > 600000) return toast("A imagem ficou grande demais. Recorte só a assinatura e tente de novo.");
+          const doc = { uid, nome, img: r.img, w: r.w, h: r.h, atualizadaEm: Date.now(), porId: S.user.uid };
+          await DB.set("assinaturas", uid, doc);
+          S.assin = (S.assin || []).filter((a) => a.uid !== uid).concat(doc);
+          toast("Assinatura salva.");
+          render();
+        } catch (err) {
+          console.error(err);
+          toast(err && err.code === "permission-denied" ? "Sem permissão para salvar a assinatura (as regras do Firebase precisam ser atualizadas)." : (err && err.message) || "Não consegui salvar a assinatura.");
+        }
       }
       function sdFormBase(troca) {
         const G = S.simGo;
@@ -7104,6 +7304,19 @@ label.sdcam { display: inline-block; }
           S.sd.ev[k].push(SD_NOVA[k]());
           afterChange("sd");
           render();
+        },
+        async sdAssinDel(el) {
+          const uid = el.dataset.uid;
+          if (uid !== S.user.uid && !pode("usuarios.gerir")) return;
+          if (!confirm("Remover esta assinatura?")) return;
+          try {
+            await DB.del("assinaturas", uid);
+            S.assin = (S.assin || []).filter((a) => a.uid !== uid);
+            render();
+          } catch (err) {
+            console.error(err);
+            toast("Não consegui remover a assinatura.");
+          }
         },
         sdRm(el) {
           if (!sdEditavel()) return;
