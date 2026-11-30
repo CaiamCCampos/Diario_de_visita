@@ -669,6 +669,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
 .sdf img, .sdf .sdph { display: block; width: 104px; height: 78px; object-fit: cover; border-radius: 8px; border: 1px solid var(--l); background: #f4f1f1; }
 .sdf .sdph { font-size: 11px; color: var(--d); text-align: center; line-height: 78px; }
 .sdf select { padding: 3px 4px; font-size: 12px; min-height: 0; margin-top: 2px; width: 100%; }
+.sdf input:not([type]) { padding: 3px 4px; font-size: 12px; min-height: 0; margin-top: 2px; width: 100%; }
 .sdf input[type="time"] { padding: 3px 4px; font-size: 12px; min-height: 0; margin-top: 4px; text-align: center; }
 .sdf .b { position: absolute; top: -8px; right: -8px; margin: 0; padding: 0; width: 26px; height: 26px; border-radius: 50%; font-size: 16px; line-height: 1; }
 label.sdcam { display: inline-block; }
@@ -6227,16 +6228,20 @@ label.sdcam { display: inline-block; }
         for (const s of I.slots) {
           const l0 = (e.fotos[s.k] || []).filter((f) => bytesDe[f.id]);
           // fotos ligadas a um dispositivo pontual: saem 2 por linha, cada uma com a legenda do dispositivo
-          const evk = SD_FOTO_EV[s.k],
-            ligada = (f) => evk && f.dev !== "" && f.dev != null && (e.ev[evk] || [])[+f.dev];
-          const lig = l0.filter(ligada).sort((a, b) => +a.dev - +b.dev);
+          const devs = sdDevs(e, s.k),
+            dv = (f) => (devs && f.dev !== "" && f.dev != null ? devs[+f.dev] : null),
+            ligada = (f) => !!dv(f) || (!devs && String(f.desc || "").trim() !== "");
+          const ordM = (f) => (sdMedDe(s.k, f) === "corrente" ? 1 : 0);
+          const lig = l0.filter(ligada).sort((a, b) => (devs ? +a.dev - +b.dev : 0) || ordM(a) - ordM(b));
+          const nomeLeg = (f) => {
+            const d = dv(f);
+            if (!d) return String(f.desc || "").trim();
+            if (SD_FOTO_EV[s.k]) return `${SD_DEV_TIT[s.k] || "Dispositivo"} – ${d.nome || "item " + (+f.dev + 1)}`;
+            const m = sdMedDe(s.k, f);
+            return (m ? (m === "corrente" ? "Corrente" : "Tensão") + " – " : "") + d.nome;
+          };
           if (lig.length)
-            pares[s.k] = lig.map((f) => ({
-              bytes: bytesDe[f.id],
-              w: f.w,
-              h: f.h,
-              leg: `${SD_DEV_TIT[s.k] || "Dispositivo"} – ${sdDevNome(evk, e.ev[evk][+f.dev]) || "item " + (+f.dev + 1)}, ${D}${f.hora ? " – " + f.hora + "h" : ""}`,
-            }));
+            pares[s.k] = lig.map((f) => ({ bytes: bytesDe[f.id], w: f.w, h: f.h, leg: `${nomeLeg(f)}, ${D}${f.hora ? " – " + f.hora + "h" : ""}` }));
           const l = l0.filter((f) => !ligada(f));
           const desc0 = String(e.leg[s.k] || s.tit || "").trim();
           // fotos separadas por medição (tensão / corrente): cada grupo vira uma figura com a sua legenda
@@ -6339,6 +6344,17 @@ label.sdcam { display: inline-block; }
           loc = String((evk === "rep" ? r[4] : r[6]) || "").trim(),
           end = evk === "rep" ? "" : String(r[4] || "").trim();
         return [tag || (end ? "End. " + end : ""), loc].filter(Boolean).join(" – ");
+      }
+      const SD_MED_TIT = { alim: "Central", lacos: "Laço", sirenes: "Circuito de sirenes" };
+      // lista de "dispositivos" de um lugar de foto: pontuais (eventos) ou linhas de medição; null = lugar sem dispositivos
+      function sdDevs(e, k) {
+        const evk = SD_FOTO_EV[k];
+        if (evk) return (e.ev[evk] || []).map((r) => ({ nome: sdDevNome(evk, r), pre: evk !== "rep" ? r[0] || "" : "" }));
+        if (["alim", "lacos", "sirenes"].includes(k)) {
+          const rot = (S.sdB && S.sdB.info.rot[k]) || [];
+          return (e.med[k] || []).map((_, i) => ({ nome: rot[i] || "Linha " + (i + 1), pre: "" }));
+        }
+        return null;
       }
       // em que lugar de foto cai a foto tirada a partir de uma linha de eventos
       function sdSlotDoEv(evk, r) {
@@ -6467,7 +6483,7 @@ label.sdcam { display: inline-block; }
               al
                 ? sdIn(p + ".1", "Tensão (V)", 2, "dec", "V") + sdIn(p + ".2", "Corrente (A)", 2, "dec", "A") + sdIn(p + ".0", "Estado", 2, "dlSdEst")
                 : sdIn(p + ".2", "Tensão", "q", "dec", "V") + sdIn(p + ".3", "Corrente", "q", "dec", "A") + sdIn(p + ".0", "Estado", 1, "dlSdEst") + sdIn(p + ".1", "Supervisão", 2, "dlSdSup")
-            }</div></div>`;
+            }</div>${sdDevFotosSlot(k, i)}</div>`;
           })
           .join("");
         return html || '<p class="sm">Nada para mostrar com este filtro.</p>';
@@ -6489,7 +6505,10 @@ label.sdcam { display: inline-block; }
       // fotos do próprio dispositivo (pontuais): tirar / galeria direto na linha, já ligadas a ele
       function sdDevFotos(k, i, r) {
         const sk = sdSlotDoEv(k, r);
-        if (!sk) return "";
+        return sk ? sdDevFotosSlot(sk, i) : "";
+      }
+      function sdDevFotosSlot(sk, i) {
+        if (!S.sdB || !S.sdB.info.slots.some((y) => y.k === sk)) return "";
         const fs = (S.sd.fotos[sk] || []).filter((f) => String(f.dev ?? "") === String(i));
         return `<div class="sddev"><span class="sm">${fs.length ? `<span class="chip ok">${fs.length} foto${fs.length > 1 ? "s" : ""}</span>` : '<span class="chip warn">sem foto</span>'}</span>${fs.map((f) => sdThumb(f)).join("")}<label class="b s sdcam">Tirar foto<input type="file" accept="image/*" capture="environment" data-sdfoto="${sk}" data-sddev="${i}" hidden></label><label class="b o s sdcam">Galeria<input type="file" accept="image/*" multiple data-sdfoto="${sk}" data-sddev="${i}" data-gal hidden></label></div>`;
       }
@@ -6509,11 +6528,10 @@ label.sdcam { display: inline-block; }
         return desc ? `${desc} – ${nome}` : `Medição de ${nome}`;
       }
       function sdDevSel(k, i, f) {
-        const evk = SD_FOTO_EV[k],
-          l = S.sd.ev[evk] || [],
+        const l = sdDevs(S.sd, k) || [],
           cur = String(f.dev ?? "");
         return `<select ${at(`sd.fotos.${k}.${i}.dev`)} title="Dispositivo desta foto"><option value="">Dispositivo: —</option>${l
-          .map((r, j) => `<option value="${j}"${String(j) === cur ? " selected" : ""}>${esc((r[0] && evk !== "rep" ? r[0] + " " : "") + (sdDevNome(evk, r) || "Item " + (j + 1)))}</option>`)
+          .map((d, j) => `<option value="${j}"${String(j) === cur ? " selected" : ""}>${esc((d.pre ? d.pre + " " : "") + (d.nome || "Item " + (j + 1)))}</option>`)
           .join("")}</select>`;
       }
       function sdFotos(k) {
@@ -6522,7 +6540,7 @@ label.sdcam { display: inline-block; }
         if (!s) return "";
         const fs = e.fotos[k] || [];
         return `<div class="sdfotos"><div class="sm"><b>Fotos${SD_FOTO[k] ? " – " + SD_FOTO[k] : ""}</b>${fs.length ? ` <span class="chip">${fs.length}</span>` : ' <span class="chip warn"> sem foto</span>'}</div>
-    <div class="sdthumbs">${fs.map((f, i) => `<div class="sdf">${sdThumb(f)}<label class="sdhl">Hora</label><input type="time" ${at(`sd.fotos.${k}.${i}.hora`)} value="${esc(f.hora)}" title="Hora da foto">${SD_FOTO_EV[k] ? sdDevSel(k, i, f) : `<select ${at(`sd.fotos.${k}.${i}.med`)} title="O que esta foto mede">${SD_MED.map(([v, t]) => `<option value="${v}"${v === sdMedDe(k, f) ? " selected" : ""}>${t}</option>`).join("")}</select>`}<button class="b o s" data-a="sdFotoDel" data-k="${k}" data-i="${i}" title="Remover a foto">×</button></div>`).join("")}</div>
+    <div class="sdthumbs">${fs.map((f, i) => `<div class="sdf">${sdThumb(f)}<label class="sdhl">Hora</label><input type="time" ${at(`sd.fotos.${k}.${i}.hora`)} value="${esc(f.hora)}" title="Hora da foto">${SD_FOTO_EV[k] ? "" : SD_MEDK.includes(k) ? `<select ${at(`sd.fotos.${k}.${i}.med`)} title="O que esta foto mede">${SD_MED.map(([v, t]) => `<option value="${v}"${v === sdMedDe(k, f) ? " selected" : ""}>${t}</option>`).join("")}</select>` : ""}${sdDevs(S.sd, k) ? sdDevSel(k, i, f) : `<input ${at(`sd.fotos.${k}.${i}.desc`)} value="${esc(f.desc || "")}" placeholder="Descrição" title="Descrição desta foto (vira a legenda)">`}<button class="b o s" data-a="sdFotoDel" data-k="${k}" data-i="${i}" title="Remover a foto">×</button></div>`).join("")}</div>
     <div class="sdhn"><label>Hora das próximas fotos (opcional)</label><input type="time" ${at(`sdHora.${k}`)} value="${esc((S.sdHora && S.sdHora[k]) || "")}"><span class="sm">Vazio = a hora em que a foto foi tirada. Depois de anexada, dá para ajustar a hora de cada foto.</span></div><label class="b sdcam">Tirar foto<input type="file" accept="image/*" capture="environment" data-sdfoto="${k}" hidden></label><label class="b o sdcam">Galeria<input type="file" accept="image/*" multiple data-sdfoto="${k}" data-gal hidden></label>
     <div class="sdg">${sdIn("sd.leg." + k, "Legenda (a data e a hora de cada foto entram sozinhas)", 6)}</div></div>`;
       }
