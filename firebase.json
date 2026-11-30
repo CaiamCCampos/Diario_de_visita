@@ -8,10 +8,19 @@
       "conector-claude/**",
       "regras/**",
       "fundobackgroud.html",
-      "**/*.md"
+      "**/*.md",
+      "ferramentas/**"
     ],
     "headers": [
-      { "source": "**/*.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
+      {
+        "source": "**/*.html",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      }
     ]
   }
 }
