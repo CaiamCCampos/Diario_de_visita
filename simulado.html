@@ -5513,11 +5513,14 @@ label.sdcam { display: inline-block; }
         // a que assunto pertence a foto, pela legenda que está embaixo dela no Word
         function classifica(leg) {
           const t = norm(leg);
-          if (/SIRENE/.test(t) && /TENS/.test(t)) return "sirenes";
+          const medida = /TENS|CORRENTE|MEDICA|MEDIDA|VALOR/.test(t);
+          const dispositivo = /(^|[\s_\-–.])(AM|DF|DT|DV|DTV|MM|MC)([\s_\-–.\d]|$)/.test(t); // TAG de acionador/detector/módulo
+          if ((/SIRENE|SINALIZ|AUDIOVIS/.test(t) && medida) || /\bNAC\b/.test(t)) return "sirenes";
           if (/LOOP|LACO/.test(t)) return "lacos";
-          if (/TENS/.test(t) && /CENTRAL|ALIMENTA|FONTE|BATERIA/.test(t)) return "alim";
+          if (medida && /CENTRAL|ALIMENTA|FONTE|BATERIA/.test(t)) return "alim";
           if (/ACIONADOR/.test(t)) return "acion";
           if (/DETECTOR/.test(t)) return "det";
+          if (dispositivo) return "";
           if (/CATRACA/.test(t)) return "catracas";
           if (/ELEVADOR/.test(t)) return "elev";
           if (/REPETID/.test(t)) return "repet";
@@ -5724,6 +5727,12 @@ label.sdcam { display: inline-block; }
           const xml = async (n) => P.parseFromString((await zip.file(n).async("string")).replace(/^\uFEFF/, ""), "application/xml"); // tira o BOM que alguns Words salvam no começo
           const docX = await xml("word/document.xml"),
             body = els(docX, "body")[0];
+          // marcadores de fotos de documentos lidos antes (ex.: [[F:x4]] -> [[F:alim]])
+          if (d.alias && Object.keys(d.alias).length)
+            for (const p of els(body, "p")) {
+              const mA = textoP(p).match(/^\[\[F:(\w+)\]\]$/);
+              if (mA && d.alias[mA[1]]) trocaP(p, /\[\[F:\w+\]\]/, () => `[[F:${d.alias[mA[1]]}]]`);
+            }
           const M = d.modelo || {},
             ANT = d.ant || {},
             E = d.ev || {};
@@ -6094,7 +6103,7 @@ label.sdcam { display: inline-block; }
           }
           return out;
         }
-        return { ler, gerar, datas };
+        return { ler, gerar, datas, classifica };
       })();
 
       /* ==================================================================
@@ -6185,8 +6194,31 @@ label.sdcam { display: inline-block; }
         info.val = info.val || {};
         info.slots = info.slots || [];
         info.exec = info.exec || [];
-        return { ...doc, info };
+        // documentos lidos antes de o sistema reconhecer alguma legenda: a foto "Outras" vira o lugar certo (ex.: medição da bateria -> Alimentação)
+        const alias = {};
+        for (const sl of info.slots) {
+          if (!/^x\d+$/.test(sl.k)) continue;
+          const nk = SDAI.classifica("Figura " + (sl.tit || ""));
+          if (["alim", "lacos", "sirenes"].includes(nk) && !info.slots.some((t) => t.k === nk)) {
+            alias[sl.k] = nk;
+            sl.k = nk;
+          }
+        }
+        return { ...doc, info, alias };
       };
+      // fotos já tiradas no lugar antigo ("Outras") passam para o lugar reconhecido
+      function sdMigraAlias(e, b) {
+        const al = (b && b.alias) || {};
+        for (const [velho, novo] of Object.entries(al)) {
+          if (e.fotos[velho]) {
+            e.fotos[novo] = (e.fotos[novo] || []).concat(e.fotos[velho]);
+            delete e.fotos[velho];
+          }
+          if (e.leg[velho] && !e.leg[novo]) e.leg[novo] = e.leg[velho];
+          delete e.leg[velho];
+        }
+        return e;
+      }
 
       /* ---- fotos: ficam na memória enquanto o ensaio está aberto; no banco, uma foto por documento ---- */
       const sdFotoMem = new Map(), // id  { url, bytes }
@@ -6357,6 +6389,7 @@ label.sdcam { display: inline-block; }
           fotos,
           legendas,
           pares,
+          alias: (b && b.alias) || {},
           assin: (S.assin || []).filter((a) => a.img).map((a) => ({ nome: a.nome, w: a.w, h: a.h, bytes: deB64(String(a.img).split(",")[1] || "") })),
         };
       }
@@ -6714,7 +6747,7 @@ label.sdcam { display: inline-block; }
             // já existe simulado em andamento: abre ele (o diário avisa antes de anexar outro documento)
             S.sdB = bdoc && bdoc.pendente ? null : b;
             if (!S.sdB && bdoc) S.sdB = await simPrepara(c, bdoc);
-            S.sd = sdDeDoc(and);
+            S.sd = sdMigraAlias(sdDeDoc(and), S.sdB);
           } else if (bdoc && bdoc.pendente) {
             b = await simPrepara(c, bdoc);
             S.sdB = b;
