@@ -5691,6 +5691,56 @@ label.sdcam { display: inline-block; }
             const cols = colsDe(T.nc);
             if (!colsPadrao(cols)) info.val.nc = (info.val.nc || []).map((r) => paraSistema(r, cols));
           }
+          // apontamentos de não conformidade em texto, logo depois da tabela do SDAI (ex.: "Sirenes Deck Park - Durante o teste…")
+          // viram uma lista editável (título em negrito + descrição + fotos); no Word ficam no mesmo lugar e formato
+          if (T.nc) {
+            const rprDe = (r) => filhos(r, "rPr")[0] || null;
+            const runsTxt = (q) => filhos(q, "r").filter((r) => els(r, "t").length && textoP(q) && els(r, "t").some((t) => t.textContent.trim()));
+            const negrito = (r) => {
+              const b = r && rprDe(r) && filhos(rprDe(r), "b")[0];
+              return !!b && !/^(0|false)$/i.test(b.getAttributeNS(WNS, "val") || "");
+            };
+            const itens = [],
+              ps = [];
+            let fim = null;
+            for (let c = T.nc.nextElementSibling; c; c = c.nextElementSibling) {
+              if (!eh(c, "p")) break;
+              const t = textoP(c).replace(/\s+/g, " ").trim();
+              if (ehTitulo(estilo(c)) || /^Nesses apontamentos/i.test(t)) {
+                fim = c;
+                break;
+              }
+              if (/^Tabela\b/i.test(t) && !ps.length) continue;
+              if (c.getElementsByTagNameNS(WNS, "drawing").length || c.getElementsByTagNameNS(WNS, "pict").length) break;
+              ps.push(c);
+              if (!t || /^[.\s]*$/.test(t)) continue;
+              const m = t.match(/^(.{3,80}?)\s+[-–]\s+(.+)$/);
+              if (m && negrito(runsTxt(c)[0])) itens.push([m[1].trim(), m[2].trim()]);
+              else if (itens.length) itens[itens.length - 1][1] += "\n" + t;
+              else itens.push(["", t]);
+            }
+            const mp = ps.find((q) => textoP(q).trim()) || fim;
+            if (mp && (ps.length || fim)) {
+              const rs = runsTxt(mp),
+                rT = rs[0] && negrito(rs[0]) ? rprDe(rs[0]) : null,
+                rB = rs.length ? rprDe(rs[rs.length - 1]) : null;
+              const np = mk(docX, "p"),
+                pp = filhos(mp, "pPr")[0];
+              if (pp) {
+                const pc = pp.cloneNode(true);
+                filhos(pc, "pageBreakBefore").forEach((x) => pc.removeChild(x));
+                np.appendChild(pc);
+              }
+              let rpT = rT ? rT.cloneNode(true) : rB ? rB.cloneNode(true) : mk(docX, "rPr");
+              if (!rT) rpT.appendChild(mk(docX, "b"));
+              np.appendChild(run(docX, "[[NCTXT]]", rpT));
+              np.appendChild(run(docX, "", rB ? rB.cloneNode(true) : null));
+              (ps[0] || fim).parentNode.insertBefore(np, ps[0] || fim);
+              ps.forEach((q) => q.parentNode && q.parentNode.removeChild(q));
+              info.tem.nctx = 1;
+              info.val.nctx = itens;
+            }
+          }
           // avisadores com a coluna DATA E HORA (ex.: Cidade Jardim, sirenes do shopping e do Deck Park em horários diferentes)
           if (T.aviso) {
             const cols = colsAv(T.aviso);
@@ -6071,7 +6121,7 @@ label.sdcam { display: inline-block; }
               r.setAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image");
               r.setAttribute("Target", "media/" + arq);
               relRoot.appendChild(r);
-              return { id, w: f.w, h: f.h, leg: f.leg };
+              return { id, w: f.w, h: f.h, leg: f.leg, dev: f.dev };
             });
           for (const k of Object.keys(d.fotos || {}))
             rid[k] = (d.fotos[k] || []).map((f) => {
@@ -6154,6 +6204,37 @@ label.sdcam { display: inline-block; }
               });
               cap.setAttribute("data-leg", (d.legendas || {})[k] || "");
             }
+          }
+          // apontamentos de não conformidade (texto + fotos de cada um)
+          for (const p of els(body, "p")) {
+            if (!/^\[\[NCTXT\]\]/.test(textoP(p))) continue;
+            const rsP = filhos(p, "r"),
+              rpT = rsP[0] && filhos(rsP[0], "rPr")[0],
+              rpB = rsP[1] && filhos(rsP[1], "rPr")[0],
+              ppr = filhos(p, "pPr")[0];
+            const capM = els(body, "p").find((q) => q.getAttribute("data-leg") != null || (/^\s*Figura/i.test(textoP(q)) && !q.getElementsByTagNameNS(WNS, "drawing").length));
+            const novoP = () => {
+              const q = mk(docX, "p");
+              if (ppr) q.appendChild(ppr.cloneNode(true));
+              return q;
+            };
+            (E.nctx || []).forEach((it, i) => {
+              const tit = String(it[0] || "").trim(),
+                linhasTx = String(it[1] || "").split("\n").map((x) => x.trim()).filter(Boolean);
+              if (!tit && !linhasTx.length) return;
+              const q = novoP();
+              if (tit) q.appendChild(run(docX, tit + (linhasTx.length ? " - " : ""), rpT ? rpT.cloneNode(true) : null));
+              if (linhasTx.length) q.appendChild(run(docX, linhasTx[0], rpB ? rpB.cloneNode(true) : null));
+              p.parentNode.insertBefore(q, p);
+              linhasTx.slice(1).forEach((l) => {
+                const q2 = novoP();
+                q2.appendChild(run(docX, l, rpB ? rpB.cloneNode(true) : null));
+                p.parentNode.insertBefore(q2, p);
+              });
+              const fs = (ridPar.nctx || []).filter((f) => String(f.dev) === String(i));
+              if (fs.length && capM) p.parentNode.insertBefore(tabelaFotos(fs, capM), p);
+            });
+            p.parentNode.removeChild(p);
           }
           // assinaturas (imagem) acima das linhas "______" do fim do documento; um bloco por executante
           if (d.assin && d.assin.length) {
@@ -6346,7 +6427,7 @@ label.sdcam { display: inline-block; }
           e.med[k] = e.med[k] || [];
           e.ant[k] = e.ant[k] || [];
         }
-        for (const k of ["acion", "det", "aviso", "mod", "rep", "ac", "nc", "inter"]) e.ev[k] = e.ev[k] || [];
+        for (const k of ["acion", "det", "aviso", "mod", "rep", "ac", "nc", "inter", "nctx"]) e.ev[k] = e.ev[k] || [];
         for (const k of ["c4", "c6", "c7", "c12"]) e.chk[k] = e.chk[k] || [];
         return e;
       }
@@ -6504,7 +6585,7 @@ label.sdcam { display: inline-block; }
         const fotos = {},
           legendas = {},
           pares = {};
-        for (const s of I.slots) {
+        for (const s of [...I.slots, ...(I.tem && I.tem.nctx ? [{ k: "nctx", tit: "" }] : [])]) {
           const l0 = (e.fotos[s.k] || []).filter((f) => bytesDe[f.id]);
           // fotos ligadas a um dispositivo pontual: saem 2 por linha, cada uma com a legenda do dispositivo
           const devs = sdDevs(e, s.k),
@@ -6520,7 +6601,7 @@ label.sdcam { display: inline-block; }
             return (m ? (m === "corrente" ? "Corrente" : "Tensão") + " – " : "") + d.nome;
           };
           if (lig.length)
-            pares[s.k] = lig.map((f) => ({ bytes: bytesDe[f.id], w: f.w, h: f.h, leg: `${nomeLeg(f)}, ${D}${f.hora ? " – " + f.hora + "h" : ""}` }));
+            pares[s.k] = lig.map((f) => ({ bytes: bytesDe[f.id], w: f.w, h: f.h, dev: f.dev, leg: `${nomeLeg(f)}, ${D}${f.hora ? " – " + f.hora + "h" : ""}` }));
           const l = l0.filter((f) => !ligada(f));
           const desc0 = String(e.leg[s.k] || s.tit || "").trim();
           // fotos separadas por medição (tensão / corrente): cada grupo vira uma figura com a sua legenda
@@ -6597,6 +6678,10 @@ label.sdcam { display: inline-block; }
           [3, "Zona / laço / circuito", 3],
           [4, "Apresenta falha / trouble?", 6],
         ],
+        nctx: [
+          [0, "Título (sai em negrito)", 6],
+          [1, "Descrição", 6, "area"],
+        ],
         inter: [
           [0, "Interface / sistema", 3],
           [3, "Local", 3],
@@ -6615,13 +6700,15 @@ label.sdcam { display: inline-block; }
         rep: () => ["", "", "Satisfatório", "Ativo", ""],
         ac: () => ["", "", "", "", ""],
         inter: () => ["", "", "", "", "", ""],
+        nctx: () => ["", ""],
       };
       const SD_FOTO = { alim: "centrais", lacos: "laços", sirenes: "laço das sirenes", acion: "acionadores", det: "detectores", catracas: "catracas", elev: "elevadores", repet: "repetidora", press: "pressurização" };
       // fotos ligadas a um dispositivo pontual: lugar da foto -> lista de eventos de onde vem o dispositivo
-      const SD_FOTO_EV = { acion: "acion", det: "det", catracas: "mod", elev: "mod", repet: "rep" };
-      const SD_DEV_TIT = { acion: "Acionador manual", det: "Detector", catracas: "Catraca", elev: "Elevador", repet: "Repetidora" };
+      const SD_FOTO_EV = { acion: "acion", det: "det", catracas: "mod", elev: "mod", repet: "rep", nctx: "nctx" };
+      const SD_DEV_TIT = { acion: "Acionador manual", det: "Detector", catracas: "Catraca", elev: "Elevador", repet: "Repetidora", nctx: "Não conformidade" };
       function sdDevNome(evk, r) {
         if (!r) return "";
+        if (evk === "nctx") return (String(r[0] || "").trim() || String(r[1] || "").split("\n")[0].trim()).slice(0, 90).replace(/[.;,\s]+$/, "");
         const tag = String((evk === "rep" ? r[1] : r[5]) || "").trim(),
           loc = String((evk === "rep" ? r[4] : r[6]) || "").trim(),
           end = evk === "rep" ? "" : String(r[4] || "").trim();
@@ -6631,7 +6718,7 @@ label.sdcam { display: inline-block; }
       // lista de "dispositivos" de um lugar de foto: pontuais (eventos) ou linhas de medição; null = lugar sem dispositivos
       function sdDevs(e, k) {
         const evk = SD_FOTO_EV[k];
-        if (evk) return (e.ev[evk] || []).map((r) => ({ nome: sdDevNome(evk, r), pre: evk !== "rep" ? r[0] || "" : "" }));
+        if (evk) return (e.ev[evk] || []).map((r) => ({ nome: sdDevNome(evk, r), pre: evk !== "rep" && evk !== "nctx" ? r[0] || "" : "" }));
         if (["alim", "lacos", "sirenes"].includes(k)) {
           const rot = (S.sdB && S.sdB.info.rot[k]) || [];
           return (e.med[k] || []).map((_, i) => ({ nome: rot[i] || "Linha " + (i + 1), pre: "" }));
@@ -6640,7 +6727,7 @@ label.sdcam { display: inline-block; }
       }
       // em que lugar de foto cai a foto tirada a partir de uma linha de eventos
       function sdSlotDoEv(evk, r) {
-        const tem = (x) => S.sdB && S.sdB.info.slots.some((y) => y.k === x);
+        const tem = (x) => S.sdB && (S.sdB.info.slots.some((y) => y.k === x) || (x === "nctx" && S.sdB.info.tem.nctx));
         const op = Object.keys(SD_FOTO_EV).filter((x) => SD_FOTO_EV[x] === evk && tem(x));
         if (op.length < 2) return op[0] || "";
         const t = (r || []).join(" ").toUpperCase();
@@ -6655,6 +6742,7 @@ label.sdcam { display: inline-block; }
           const cl = (o) => (o.toLowerCase() === v ? " on" + (tipo === "dlSdSup" ? "" : /^(falha|insatisf)/i.test(o) ? " bad" : " good") : "");
           return `<div class="sg"><label>${l}</label><div class="seg">${SD_SEG[tipo].map((o) => `<button type="button" class="${cl(o).trim()}" data-a="sdSeg" data-sp="${p}" data-sv="${esc(o)}">${o === "-" ? "—" : esc(o)}</button>`).join("")}</div></div>`;
         }
+        if (tipo === "area") return `<div class="s${w || 6}"><label>${l}</label><textarea ${at(p)} rows="3">${esc(val(p))}</textarea></div>`;
         const a =
           tipo === "time"
             ? 'type="time"'
@@ -6725,7 +6813,10 @@ label.sdcam { display: inline-block; }
         if (k === "mod") return R("", junta(String(e.ev.mod.length), ft("catracas", "elev")));
         if (k === "rep") return R("", junta(String(e.ev.rep.length), ft("repet")));
         if (k === "press") return R(nf("press") ? "ok" : "", ft("press") || "sem foto");
-        if (k === "nc") return [e.ev.nc.length + e.ev.inter.length ? "red" : "", String(e.ev.nc.length + e.ev.inter.length)];
+        if (k === "nc") {
+          const n = e.ev.nc.length + e.ev.inter.length + (e.ev.nctx || []).length;
+          return [n ? "red" : "", String(n)];
+        }
         if (k === "outras") return R("", ft(...Object.keys(e.fotos).filter((x) => /^x\d+$/.test(x))) || "sem foto");
         if (k === "chk") return ["", ""];
         return R("", junta(String((e.ev[k] || []).length), ft(k)));
@@ -6792,7 +6883,7 @@ label.sdcam { display: inline-block; }
         return sk ? sdDevFotosSlot(sk, i) : "";
       }
       function sdDevFotosSlot(sk, i) {
-        if (!S.sdB || !S.sdB.info.slots.some((y) => y.k === sk)) return "";
+        if (!S.sdB || !(S.sdB.info.slots.some((y) => y.k === sk) || (sk === "nctx" && S.sdB.info.tem.nctx))) return "";
         const fs = (S.sd.fotos[sk] || []).filter((f) => String(f.dev ?? "") === String(i));
         return `<div class="sddev"><span class="sm">${fs.length ? `<span class="chip ok">${fs.length} foto${fs.length > 1 ? "s" : ""}</span>` : '<span class="chip warn">sem foto</span>'}</span>${fs.map((f) => sdThumb(f)).join("")}<label class="b s sdcam">Tirar foto<input type="file" accept="image/*" capture="environment" data-sdfoto="${sk}" data-sddev="${i}" hidden></label><label class="b o s sdcam">Galeria<input type="file" accept="image/*" multiple data-sdfoto="${sk}" data-sddev="${i}" data-gal hidden></label></div>`;
       }
@@ -6998,7 +7089,7 @@ label.sdcam { display: inline-block; }
           ant,
           med: { alim: ant.alim.map((r) => [r[0] || "Ok", "", ""]), lacos: ant.lacos.map(sdLinhaMed), sirenes: ant.sirenes.map(sdLinhaMed) },
           chk: P ? clone(P.chk) : { c4: cp(V.c4), c6: cp(V.c6), c7: cp(V.c7), c12: cp(V.c12) },
-          ev: { acion: [], det: [], aviso: cp(de("aviso")).map((r) => (r.length > 5 ? [...r.slice(0, 5), ""] : r)), avisoHora: "", mod: semHora(de("mod")), rep: cp(de("rep")), ac: cp(de("ac")), nc: semHora(de("nc")), inter: cp(de("inter")) },
+          ev: { acion: [], det: [], aviso: cp(de("aviso")).map((r) => (r.length > 5 ? [...r.slice(0, 5), ""] : r)), avisoHora: "", mod: semHora(de("mod")), rep: cp(de("rep")), ac: cp(de("ac")), nc: semHora(de("nc")), nctx: cp(de("nctx")), inter: cp(de("inter")) },
           fotos: {},
           leg: Object.fromEntries(I.slots.map((x) => [x.k, (P && P.leg[x.k]) || x.tit || ""])),
         };
@@ -7092,11 +7183,13 @@ label.sdcam { display: inline-block; }
         if (tem("rep") || slot("repet")) P("rep", "Repetidora", trazida + sdLista("rep") + sdFotos("repet"));
         if (slot("press")) P("press", "Pressurização", sdFotos("press"));
         if (tem("ac")) P("ac", "Locais sem acesso", trazida + sdLista("ac", "Nenhum local sem acesso neste ensaio."));
-        if (tem("nc") || tem("inter"))
+        if (tem("nc") || tem("inter") || tem("nctx"))
           P(
             "nc",
             "Não conformidades",
-            trazida + (tem("nc") ? "<p><b>No SDAI</b></p>" + sdLista("nc", "Nenhuma não conformidade no SDAI.") : "") + (tem("inter") ? '<p style="margin-top:14px"><b>Nas interfaces</b></p>' + sdLista("inter", "Nenhuma não conformidade nas interfaces.") : ""),
+            trazida +
+              (tem("nc") ? "<p><b>No SDAI</b></p>" + sdLista("nc", "Nenhuma não conformidade no SDAI.") : "") +
+              (tem("nctx") ? '<p style="margin-top:14px"><b>Apontamentos (texto e fotos)</b></p><p class="sm">Cada apontamento sai no Word como no relatório anterior: título em negrito, a descrição e as fotos logo abaixo.</p>' + sdLista("nctx", "Nenhum apontamento.") : "") + (tem("inter") ? '<p style="margin-top:14px"><b>Nas interfaces</b></p>' + sdLista("inter", "Nenhuma não conformidade nas interfaces.") : ""),
           );
         if (["c4", "c6", "c7", "c12"].some((k) => I.tem[k] && e.chk[k].length)) P("chk", "Checklists", sdChk());
         const outras = I.slots.filter((s) => /^x\d+$/.test(s.k));
