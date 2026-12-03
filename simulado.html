@@ -5479,6 +5479,16 @@ label.sdcam { display: inline-block; }
           return o[7] ? o : o.slice(0, 7);
         };
         const paraTabela = (row, cols) => cols.map((c) => (c < 0 ? "" : c === 7 ? row[7] || "NOK" : row[c] || ""));
+        // avisadores (sirenes): [0 circuito, 1 TAG, 2 estado, 3 tipo de alerta, 4 local, 5 hora] — alguns Words têm a coluna DATA E HORA
+        const CANON_AV = [/CIRCUITO/, /IDENTIFICACAO|TAG/, /ESTADO/, /TIPO/, /LOCAL/, /DATA|HORA/];
+        function colsAv(t) {
+          const r0 = t && linhas(t)[0];
+          return r0 ? textoTr(r0).map((c) => CANON_AV.findIndex((re) => re.test(norm(c)))) : [];
+        }
+        const horaDeTxt = (t) => {
+          const m = String(t || "").match(/(\d{1,2})\s*[h:]\s*(\d{2})/i);
+          return m ? `${m[1].padStart(2, "0")}:${m[2]}` : "";
+        };
 
         // acha as tabelas do relatório pelo capítulo em que estão e pelo cabeçalho de cada uma
         function mapa(body) {
@@ -5520,7 +5530,7 @@ label.sdcam { display: inline-block; }
                   const k = qual(perto) || qual(h);
                   k ? poe(k) : par("acion", "det");
                 }
-                else if (/^CIRCUITO\(S\) \/ SIRENE\(S\) IDENTIFICACAO/.test(cab)) poe("aviso");
+                else if (/^(DATA E HORA )?CIRCUITO\(S\) \/ SIRENE\(S\) IDENTIFICACAO/.test(cab)) poe("aviso");
                 else if (/^DATA (E HORA )?TIPO (PAINEL )?LACO \/ CIRCUITO/.test(cab)) poe("nc");
                 else if (/^DATA E HORA TIPO PAINEL/.test(cab)) poe("mod");
                 else if (/^INTERFACE/.test(cab)) poe("inter");
@@ -5681,6 +5691,18 @@ label.sdcam { display: inline-block; }
             const cols = colsDe(T.nc);
             if (!colsPadrao(cols)) info.val.nc = (info.val.nc || []).map((r) => paraSistema(r, cols));
           }
+          // avisadores com a coluna DATA E HORA (ex.: Cidade Jardim, sirenes do shopping e do Deck Park em horários diferentes)
+          if (T.aviso) {
+            const cols = colsAv(T.aviso);
+            if (!colsPadrao(cols)) {
+              info.avisoHoraLinha = cols.includes(5) ? 1 : 0;
+              info.val.aviso = (info.val.aviso || []).map((r) => {
+                const o = Array(6).fill("");
+                cols.forEach((c, j) => c >= 0 && (o[c] = c === 5 ? horaDeTxt(r[j]) : r[j] || ""));
+                return o;
+              });
+            }
+          }
           if (T.aviso) {
             let c = T.aviso.nextElementSibling;
             for (let i = 0; c && i < 3; i++, c = c.nextElementSibling) {
@@ -5692,6 +5714,63 @@ label.sdcam { display: inline-block; }
             }
           }
 
+          // arruma fotos fora do padrão "parágrafo da foto + parágrafo da legenda logo abaixo" (ex.: Cidade Jardim):
+          // legenda no mesmo parágrafo da foto, legenda dentro de caixa de texto, ou com linhas vazias entre a foto e a legenda
+          {
+            const PICNS = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+            const temPic = (c) => !!(c.getElementsByTagNameNS(PICNS, "pic").length || c.getElementsByTagNameNS("urn:schemas-microsoft-com:vml", "imagedata").length);
+            const temDesenho = (c) => !!(c.getElementsByTagNameNS(WNS, "drawing").length || c.getElementsByTagNameNS(WNS, "pict").length);
+            const ehFig = (t) => /^\s*Figura/i.test(t || "");
+            // texto da legenda: do próprio parágrafo ou, se estiver numa caixa de texto, do 1º parágrafo dela
+            const legDe = (q) => {
+              const t = textoP(q).replace(/\s+/g, " ").trim();
+              if (ehFig(t)) return t;
+              const dentro = els(q, "p").filter((x) => x !== q).map((x) => textoP(x).replace(/\s+/g, " ").trim()).find(ehFig);
+              return dentro || "";
+            };
+            const novaLeg = (modelo, txt) => {
+              const np = mk(docX, "p"),
+                pp = filhos(modelo, "pPr")[0];
+              if (pp) np.appendChild(pp.cloneNode(true));
+              np.appendChild(run(docX, txt));
+              return np;
+            };
+            const legPura = (q) => q && eh(q, "p") && !temDesenho(q) && ehFig(textoP(q));
+            const fotos = els(body, "p").filter((q) => temPic(q) && (q.parentNode === body || eh(q.parentNode, "tc")));
+            for (const q of fotos) {
+              if (!q.parentNode) continue;
+              const nx = q.nextElementSibling;
+              const proprio = textoP(q).replace(/\s+/g, " ").trim();
+              if (ehFig(proprio)) {
+                // foto e legenda no mesmo parágrafo: separa
+                if (!legPura(nx) || norm(textoP(nx)) !== norm(proprio)) q.parentNode.insertBefore(novaLeg(q, proprio), q.nextSibling);
+                Array.from(q.childNodes).forEach((c) => {
+                  if (!eh(c, "pPr") && !temPic(c)) q.removeChild(c);
+                });
+                continue;
+              }
+              if (legPura(nx)) continue;
+              // procura a legenda logo abaixo, pulando linhas vazias (e caixas de texto vazias)
+              const vazios = [];
+              let c = nx,
+                achou = null;
+              for (let n = 0; c && n < 15; n++, c = c.nextElementSibling) {
+                if (!eh(c, "p") || temPic(c) || ehTitulo(estilo(c))) break;
+                const lg = legDe(c);
+                if (lg) {
+                  achou = [c, lg];
+                  break;
+                }
+                if (textoP(c).trim()) break;
+                vazios.push(c);
+              }
+              if (!achou) continue;
+              const [qc, lg] = achou;
+              q.parentNode.insertBefore(temDesenho(qc) ? novaLeg(qc, lg) : qc, q.nextSibling);
+              if (temDesenho(qc) && qc.parentNode) qc.parentNode.removeChild(qc);
+              vazios.forEach((v) => !temDesenho(v) && v.parentNode && v.parentNode.removeChild(v));
+            }
+          }
           // fotos logo depois da tabela de acionadores/detectores (ex.: Cidade Jardim, uma foto por dispositivo):
           // viram um lugar só ("acion"/"det"); as fotos novas saem 2 por linha com a legenda de cada dispositivo
           {
@@ -5742,6 +5821,12 @@ label.sdcam { display: inline-block; }
             if (!p.getElementsByTagNameNS(WNS, "drawing").length && !p.getElementsByTagNameNS(WNS, "pict").length) continue;
             const desc = descLegenda(leg);
             let k = classifica(leg);
+            // mesmo assunto em outro lugar do Word com outra legenda (ex.: repetidor do Deck Park x repetidora do shopping): lugar separado
+            const semNum = (t) => norm(t).replace(/^[\d\s‐‑\-–.]+/, "");
+            if (k) {
+              const ja = info.slots.find((s) => s.k === k);
+              if (ja && semNum(ja.tit) !== semNum(desc)) k = "";
+            }
             if (!k) {
               const d = norm(desc);
               k = genericos[d] || (genericos[d] = "x" + ++nx);
@@ -5903,6 +5988,10 @@ label.sdcam { display: inline-block; }
           if (T.nc && E.nc) {
             const cols = colsDe(T.nc);
             if (!colsPadrao(cols)) E.nc = E.nc.map((r) => paraTabela(r, cols));
+          }
+          if (T.aviso && E.aviso) {
+            const cols = colsAv(T.aviso);
+            if (!colsPadrao(cols)) E.aviso = E.aviso.map((r) => cols.map((c) => (c < 0 ? "" : c === 5 ? (r[5] ? `${D} – ${r[5]}h` : D) : r[c] || "")));
           }
           for (const k of ["ac", "nc", "inter", "acion", "det", "aviso", "mod", "rep"]) lista2(T[k], E[k]);
           if (T.aviso && E.avisoHora) {
@@ -6487,6 +6576,7 @@ label.sdcam { display: inline-block; }
         mod: [...SD_EVT, [1, "Tipo", 6, "dlSdMod"]],
         nc: [[0, "Hora", 2, "time"], [1, "Tipo", 4], ...SD_EVT.slice(1)],
         aviso: [
+          [5, "Hora", 2, "time", "avisoHoraLinha"],
           [1, "Identificação / TAG", 4],
           [4, "Local", 2],
           [0, "Circuito", 2],
@@ -6521,7 +6611,7 @@ label.sdcam { display: inline-block; }
         det: () => [horaAgora(), "ALARME", "", "", "", "", ""],
         mod: () => [horaAgora(), "MODULO COMANDO", "", "", "", "", ""],
         nc: () => [horaAgora(), "", "", "", "", "", ""],
-        aviso: () => ["Sirene", "", "Satisfatório", "Audiovisual", ""],
+        aviso: () => ["Sirene", "", "Satisfatório", "Audiovisual", "", ...(S.sdB && S.sdB.info && S.sdB.info.avisoHoraLinha ? [horaAgora()] : [])],
         rep: () => ["", "", "Satisfatório", "Ativo", ""],
         ac: () => ["", "", "", "", ""],
         inter: () => ["", "", "", "", "", ""],
@@ -6683,6 +6773,8 @@ label.sdcam { display: inline-block; }
       function sdMed(k) {
         return sdBuscaBox(k, S.sd.med[k].length) + `<div id="sdl_${k}">${sdMedRows(k)}</div>`;
       }
+      // colunas da lista; algumas só existem quando o Word do cliente tem aquela coluna (ex.: hora de cada sirene)
+      const sdCols = (k) => SD_COLS[k].filter((c) => !c[4] || (S.sdB && S.sdB.info && S.sdB.info[c[4]]));
       function sdListaRows(k) {
         const l = S.sd.ev[k],
           q = String((S.sdBusca || {})[k] || "").trim().toLowerCase();
@@ -6690,7 +6782,7 @@ label.sdcam { display: inline-block; }
           .map((r, i) =>
             q && !r.join(" ").toLowerCase().includes(q)
               ? ""
-              : `<div class="eq sdl"><div class="sdg">${SD_COLS[k].map(([j, t, w, tp]) => sdIn(`sd.ev.${k}.${i}.${j}`, t, w, tp)).join("")}</div>${sdDevFotos(k, i, r)}<button class="b o s" data-a="sdRm" data-k="${k}" data-i="${i}">remover</button></div>`,
+              : `<div class="eq sdl"><div class="sdg">${sdCols(k).map(([j, t, w, tp]) => sdIn(`sd.ev.${k}.${i}.${j}`, t, w, tp)).join("")}</div>${sdDevFotos(k, i, r)}<button class="b o s" data-a="sdRm" data-k="${k}" data-i="${i}">remover</button></div>`,
           )
           .join("");
       }
@@ -6906,7 +6998,7 @@ label.sdcam { display: inline-block; }
           ant,
           med: { alim: ant.alim.map((r) => [r[0] || "Ok", "", ""]), lacos: ant.lacos.map(sdLinhaMed), sirenes: ant.sirenes.map(sdLinhaMed) },
           chk: P ? clone(P.chk) : { c4: cp(V.c4), c6: cp(V.c6), c7: cp(V.c7), c12: cp(V.c12) },
-          ev: { acion: [], det: [], aviso: cp(de("aviso")), avisoHora: "", mod: semHora(de("mod")), rep: cp(de("rep")), ac: cp(de("ac")), nc: semHora(de("nc")), inter: cp(de("inter")) },
+          ev: { acion: [], det: [], aviso: cp(de("aviso")).map((r) => (r.length > 5 ? [...r.slice(0, 5), ""] : r)), avisoHora: "", mod: semHora(de("mod")), rep: cp(de("rep")), ac: cp(de("ac")), nc: semHora(de("nc")), inter: cp(de("inter")) },
           fotos: {},
           leg: Object.fromEntries(I.slots.map((x) => [x.k, (P && P.leg[x.k]) || x.tit || ""])),
         };
