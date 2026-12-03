@@ -5510,7 +5510,16 @@ label.sdcam { display: inline-block; }
                 else if (/^ALIMENTACAO ELETRICA/.test(cab)) poe("alim");
                 else if (/^LACO\(S\)/.test(cab)) poe("lacos");
                 else if (/^SINALIZACAO/.test(cab)) poe("sirenes");
-                else if (/^DATA E HORA EVENTO/.test(cab)) /DETECTOR/.test(h) ? poe("det") : /ACIONADOR/.test(h) ? poe("acion") : par("acion", "det");
+                else if (/^DATA E HORA EVENTO/.test(cab)) {
+                  // o assunto vem da legenda logo abaixo ("Tabela … Ensaio nos detectores") ou do texto logo acima; senão, do título
+                  const perto = [c.nextElementSibling, c.nextElementSibling && c.nextElementSibling.nextElementSibling, c.previousElementSibling]
+                    .filter((x) => x && eh(x, "p"))
+                    .map((x) => norm(textoP(x)))
+                    .join(" ");
+                  const qual = (t) => (/DETECTOR/.test(t) ? "det" : /ACIONADOR/.test(t) ? "acion" : "");
+                  const k = qual(perto) || qual(h);
+                  k ? poe(k) : par("acion", "det");
+                }
                 else if (/^CIRCUITO\(S\) \/ SIRENE\(S\) IDENTIFICACAO/.test(cab)) poe("aviso");
                 else if (/^DATA (E HORA )?TIPO (PAINEL )?LACO \/ CIRCUITO/.test(cab)) poe("nc");
                 else if (/^DATA E HORA TIPO PAINEL/.test(cab)) poe("mod");
@@ -5683,6 +5692,45 @@ label.sdcam { display: inline-block; }
             }
           }
 
+          // fotos logo depois da tabela de acionadores/detectores (ex.: Cidade Jardim, uma foto por dispositivo):
+          // viram um lugar só ("acion"/"det"); as fotos novas saem 2 por linha com a legenda de cada dispositivo
+          {
+            const temFoto = (c) => !!(c.getElementsByTagNameNS(WNS, "drawing").length || c.getElementsByTagNameNS(WNS, "pict").length);
+            const ehLeg = (c) => c && eh(c, "p") && !temFoto(c) && /^\s*Figura/i.test(textoP(c));
+            const zonas = { acion: [], det: [] };
+            let z = "";
+            for (const c of Array.from(body.childNodes)) {
+              if (c.nodeType !== 1) continue;
+              if (eh(c, "tbl")) z = c === T.acion ? "acion" : c === T.det ? "det" : "";
+              else if (eh(c, "p") && ehTitulo(estilo(c))) z = "";
+              else if (eh(c, "p") && z && temFoto(c)) zonas[z].push(c);
+            }
+            for (const zk of ["acion", "det"]) {
+              const L = zonas[zk];
+              if (!L.length || info.slots.some((s) => s.k === zk)) continue;
+              const p0 = L[0];
+              let cap = p0.nextElementSibling;
+              if (!ehLeg(cap)) {
+                // legenda no mesmo parágrafo da foto: vira um parágrafo de legenda separado
+                cap = p0.cloneNode(true);
+                Array.from(cap.getElementsByTagNameNS(WNS, "r")).forEach((r) => {
+                  if (temFoto(r) && r.parentNode) r.parentNode.removeChild(r);
+                });
+                p0.parentNode.insertBefore(cap, p0.nextSibling);
+              }
+              const tit = descLegenda(textoP(cap).replace(/\s+/g, " ").trim());
+              L.slice(1).forEach((c) => {
+                const lg = c.nextElementSibling;
+                if (ehLeg(lg)) lg.parentNode.removeChild(lg);
+                c.parentNode.removeChild(c);
+              });
+              Array.from(p0.childNodes).forEach((c) => {
+                if (!eh(c, "pPr")) p0.removeChild(c);
+              });
+              p0.appendChild(run(docX, `[[F:${zk}]]`));
+              info.slots.push({ k: zk, tit });
+            }
+          }
           // lugares de foto: parágrafo com imagem seguido da legenda "Figura …"
           const genericos = {};
           let nx = 0;
@@ -5705,6 +5753,12 @@ label.sdcam { display: inline-block; }
             p.appendChild(run(docX, `[[F:${k}]]`));
           }
 
+          // lugares na ordem em que aparecem no Word
+          {
+            const tx = X.serializeToString(body),
+              pos = (k) => tx.indexOf(`[[F:${k}]]`);
+            info.slots.sort((a, b) => pos(a.k) - pos(b.k));
+          }
           // tira do arquivo as fotos antigas (ficam as imagens fixas: capa, logos, matriz de causa e efeito)
           const relsN = "word/_rels/document.xml.rels";
           const rels = await xml(relsN),
