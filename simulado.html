@@ -5555,7 +5555,7 @@ label.sdcam { display: inline-block; }
           if (!zip.file("word/document.xml")) throw new Error("Este arquivo não é um documento do Word (.docx).");
           const P = new DOMParser(),
             X = new XMLSerializer();
-          const xml = async (n) => P.parseFromString(await zip.file(n).async("string"), "application/xml");
+          const xml = async (n) => P.parseFromString((await zip.file(n).async("string")).replace(/^\uFEFF/, ""), "application/xml"); // tira o BOM que alguns Words salvam no começo
           const docX = await xml("word/document.xml"),
             body = els(docX, "body")[0];
           const info = { mp: "", nome: "", razao: "", dataAtual: "", dataAnt: "", horaIni: "", horaFim: "", exec: [], resp: "", respCliente: "", tem: {}, rot: {}, val: {}, marca: {}, slots: [] };
@@ -5688,17 +5688,26 @@ label.sdcam { display: inline-block; }
             txt = X.serializeToString(docX),
             fora = [],
             emUso = new Set();
+          // caminho do arquivo dentro do .docx a partir do Target (relativo à pasta word/; alguns Words usam "../media/…" ou "/media/…")
+          const caminho = (tg) => {
+            if (/^[a-z]+:/i.test(tg)) return "";
+            const partes = (tg.startsWith("/") ? tg.slice(1) : "word/" + tg).split("/"),
+              ok = [];
+            for (const x of partes) x === ".." ? ok.pop() : x && x !== "." && ok.push(x);
+            return ok.join("/");
+          };
           Array.from(rels.documentElement.childNodes).forEach((r) => {
             if (r.nodeType !== 1) return;
-            const tg = r.getAttribute("Target") || "";
-            if (/^media\//.test(tg) && !txt.includes('"' + r.getAttribute("Id") + '"')) {
-              fora.push("word/" + tg);
+            const tg = r.getAttribute("Target") || "",
+              cam = caminho(tg);
+            if (/(^|\/)media\//.test(cam) && r.getAttribute("TargetMode") !== "External" && !txt.includes('"' + r.getAttribute("Id") + '"')) {
+              fora.push(cam);
               r.parentNode.removeChild(r);
-            } else emUso.add("word/" + tg);
+            } else emUso.add(cam);
           });
           for (const n of Object.keys(zip.files))
             if (/^word\/_rels\/.+\.rels$/.test(n) && n !== relsN)
-              (await zip.file(n).async("string")).replace(/Target="([^"]+)"/g, (_, t) => (emUso.add("word/" + t.replace(/^\/?(word\/)?/, "")), ""));
+              (await zip.file(n).async("string")).replace(/Target="([^"]+)"/g, (_, t) => (emUso.add(caminho(t)), ""));
           fora.forEach((f) => {
             if (!emUso.has(f)) zip.remove(f);
           });
@@ -5712,7 +5721,7 @@ label.sdcam { display: inline-block; }
           const zip = await JSZip.loadAsync(tpl);
           const P = new DOMParser(),
             X = new XMLSerializer();
-          const xml = async (n) => P.parseFromString(await zip.file(n).async("string"), "application/xml");
+          const xml = async (n) => P.parseFromString((await zip.file(n).async("string")).replace(/^\uFEFF/, ""), "application/xml"); // tira o BOM que alguns Words salvam no começo
           const docX = await xml("word/document.xml"),
             body = els(docX, "body")[0];
           const M = d.modelo || {},
@@ -5729,7 +5738,7 @@ label.sdcam { display: inline-block; }
 
           // 2.1) textos: datas, horário, mês da capa, MP e nomes
           const mB = /^\d{2}\/\d{2}\/\d{4}$/.test(M.dataAtual || "") ? M.dataAtual.split("/") : null;
-          const reMes = mB ? new RegExp("(" + MES[+mB[1] - 1] + ")(\\s*\\/\\s*)" + mB[2], "i") : null;
+          const reMes = mB ? new RegExp("(" + MES[+mB[1] - 1] + ")(\\s*\\/\\s*|\\s+(?:de\\s+)?)" + mB[2], "i") : null; // "Agosto/2026", "AGOSTO 2026" ou "agosto de 2026"
           const respNovo = String(d.resp || "").trim(),
             respVelho = String(M.resp || "").trim();
           for (const [n, x] of partes) {
@@ -5756,7 +5765,7 @@ label.sdcam { display: inline-block; }
                 if (reMes)
                   trocaP(p, reMes, (m) => {
                     const nv = MES[+mes - 1];
-                    return (/^[A-ZÀ-Ý]/.test(m[1]) ? nv[0].toUpperCase() + nv.slice(1) : nv) + m[2] + ano;
+                    return (m[1] === m[1].toUpperCase() ? nv.toUpperCase() : /^[A-ZÀ-Ý]/.test(m[1]) ? nv[0].toUpperCase() + nv.slice(1) : nv) + m[2] + ano;
                   });
               }
               if (d.ref) trocaP(p, /MP\s?\d{3}\s?\d{3}/, () => d.ref);
@@ -6741,7 +6750,7 @@ label.sdcam { display: inline-block; }
           throw new Error("Não reconheci este documento. Por enquanto o sistema lê o relatório trimestral padrão do SDAI (modelo Union).");
         const b64 = paraB64(bytes),
           N = Math.ceil(b64.length / SD_PARTE);
-        if (N > 8) throw new Error("Este documento ficou grande demais para guardar (imagens fixas muito pesadas).");
+        if (N > 24) throw new Error("Este documento ficou grande demais para guardar (mais de 16 MB só de imagens fixas e fontes). Diminua as imagens fixas no Word e anexe de novo.");
         const ver = uid();
         for (let i = 0; i < N; i++)
           await DB.set(SDGRANDE, `b_${c.id}_${ver}_${i}`, { id: `b_${c.id}_${ver}_${i}`, tipo: "base", clienteId: c.id, equipeId: c.equipeId || "", parte: i, b64: b64.slice(i * SD_PARTE, (i + 1) * SD_PARTE), criadoEm: Date.now() });
