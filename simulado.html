@@ -5465,6 +5465,21 @@ label.sdcam { display: inline-block; }
           });
         }
 
+        // colunas de uma tabela de eventos pelo cabeçalho -> posição no formato do sistema
+        // [0 data/hora, 1 tipo, 2 painel, 3 laço, 4 endereço, 5 TAG, 6 local, 7 status] (-1 = coluna sem uso)
+        const CANON = [/DATA|HORA/, /TIPO/, /PAINEL/, /LACO|CIRCUITO/, /ENDERECO/, /IDENTIFICACAO|TAG/, /LOCAL/, /STATUS|SITUACAO/];
+        function colsDe(t) {
+          const r0 = t && linhas(t)[0];
+          return r0 ? textoTr(r0).map((c) => CANON.findIndex((re) => re.test(norm(c)))) : [];
+        }
+        const colsPadrao = (cols) => cols.every((c, j) => c === j);
+        const paraSistema = (row, cols) => {
+          const o = Array(8).fill("");
+          cols.forEach((c, j) => c >= 0 && (o[c] = row[j] || ""));
+          return o[7] ? o : o.slice(0, 7);
+        };
+        const paraTabela = (row, cols) => cols.map((c) => (c < 0 ? "" : c === 7 ? row[7] || "NOK" : row[c] || ""));
+
         // acha as tabelas do relatório pelo capítulo em que estão e pelo cabeçalho de cada uma
         function mapa(body) {
           const T = {};
@@ -5497,7 +5512,7 @@ label.sdcam { display: inline-block; }
                 else if (/^SINALIZACAO/.test(cab)) poe("sirenes");
                 else if (/^DATA E HORA EVENTO/.test(cab)) /DETECTOR/.test(h) ? poe("det") : /ACIONADOR/.test(h) ? poe("acion") : par("acion", "det");
                 else if (/^CIRCUITO\(S\) \/ SIRENE\(S\) IDENTIFICACAO/.test(cab)) poe("aviso");
-                else if (/^DATA E HORA TIPO PAINEL LACO \/ CIRCUITO/.test(cab)) poe("nc");
+                else if (/^DATA (E HORA )?TIPO (PAINEL )?LACO \/ CIRCUITO/.test(cab)) poe("nc");
                 else if (/^DATA E HORA TIPO PAINEL/.test(cab)) poe("mod");
                 else if (/^INTERFACE/.test(cab)) poe("inter");
                 else if (/^MODELO IDENTIFICACAO/.test(cab)) poe("rep");
@@ -5652,6 +5667,11 @@ label.sdcam { display: inline-block; }
               info.tem[k] = 1;
               info.val[k] = dados(T[k], 1).filter(cheia);
             }
+          // tabela de não conformidades com outra ordem de colunas (ex.: DATA | TIPO | LAÇO | TAG | LOCAL | STATUS)
+          if (T.nc) {
+            const cols = colsDe(T.nc);
+            if (!colsPadrao(cols)) info.val.nc = (info.val.nc || []).map((r) => paraSistema(r, cols));
+          }
           if (T.aviso) {
             let c = T.aviso.nextElementSibling;
             for (let i = 0; c && i < 3; i++, c = c.nextElementSibling) {
@@ -5826,6 +5846,10 @@ label.sdcam { display: inline-block; }
             if (t && rows) preencheVar(docX, t, 1, rows);
           };
           lista2(T.acA, ANT.ac);
+          if (T.nc && E.nc) {
+            const cols = colsDe(T.nc);
+            if (!colsPadrao(cols)) E.nc = E.nc.map((r) => paraTabela(r, cols));
+          }
           for (const k of ["ac", "nc", "inter", "acion", "det", "aviso", "mod", "rep"]) lista2(T[k], E[k]);
           if (T.aviso && E.avisoHora) {
             let c = T.aviso.nextElementSibling;
