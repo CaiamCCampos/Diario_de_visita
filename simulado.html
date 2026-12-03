@@ -5872,10 +5872,13 @@ label.sdcam { display: inline-block; }
             const desc = descLegenda(leg);
             let k = classifica(leg);
             // mesmo assunto em outro lugar do Word com outra legenda (ex.: repetidor do Deck Park x repetidora do shopping): lugar separado
+            // (se uma legenda contém a outra, ex.: "Painel Pressurização 2°SS" e "Painel Pressurização", é o mesmo lugar: mesmas fotos)
             const semNum = (t) => norm(t).replace(/^[\d\s‐‑\-–.]+/, "");
             if (k) {
               const ja = info.slots.find((s) => s.k === k);
-              if (ja && semNum(ja.tit) !== semNum(desc)) k = "";
+              const a = ja && semNum(ja.tit),
+                b = semNum(desc);
+              if (ja && a !== b && !a.includes(b) && !b.includes(a)) k = "";
             }
             if (!k) {
               const d = norm(desc);
@@ -6917,7 +6920,7 @@ label.sdcam { display: inline-block; }
           s = S.sdB && S.sdB.info.slots.find((x) => x.k === k);
         if (!s) return "";
         const fs = e.fotos[k] || [];
-        return `<div class="sdfotos"><div class="sm"><b>Fotos${SD_FOTO[k] ? " – " + SD_FOTO[k] : ""}</b>${fs.length ? ` <span class="chip">${fs.length}</span>` : ' <span class="chip warn"> sem foto</span>'}</div>
+        return `<div class="sdfotos"><div class="sm"><b>Fotos${SD_FOTO[k] ? " – " + SD_FOTO[k] : /^x\d+$/.test(k) && s.tit ? " – " + esc(s.tit) : ""}</b>${fs.length ? ` <span class="chip">${fs.length}</span>` : ' <span class="chip warn"> sem foto</span>'}</div>
     <div class="sdthumbs">${fs.map((f, i) => `<div class="sdf">${sdThumb(f)}<label class="sdhl">Hora</label><input type="time" ${at(`sd.fotos.${k}.${i}.hora`)} value="${esc(f.hora)}" title="Hora da foto">${SD_FOTO_EV[k] ? "" : SD_MEDK.includes(k) ? `<select ${at(`sd.fotos.${k}.${i}.med`)} title="O que esta foto mede">${SD_MED.map(([v, t]) => `<option value="${v}"${v === sdMedDe(k, f) ? " selected" : ""}>${t}</option>`).join("")}</select>` : ""}${sdDevs(S.sd, k) ? sdDevSel(k, i, f) : `<input ${at(`sd.fotos.${k}.${i}.desc`)} value="${esc(f.desc || "")}" placeholder="Descrição" title="Descrição desta foto (vira a legenda)">`}<button class="b o s" data-a="sdFotoDel" data-k="${k}" data-i="${i}" title="Remover a foto">×</button></div>`).join("")}</div>
     <div class="sdhn"><label>Hora das próximas fotos (opcional)</label><input type="time" ${at(`sdHora.${k}`)} value="${esc((S.sdHora && S.sdHora[k]) || "")}"><span class="sm">Vazio = a hora em que a foto foi tirada. Depois de anexada, dá para ajustar a hora de cada foto.</span></div><label class="b sdcam">Tirar foto<input type="file" accept="image/*" capture="environment" data-sdfoto="${k}" hidden></label><label class="b o sdcam">Galeria<input type="file" accept="image/*" multiple data-sdfoto="${k}" data-gal hidden></label>
     <div class="sdg">${sdIn("sd.leg." + k, "Legenda (a data e a hora de cada foto entram sozinhas)", 6)}</div></div>`;
@@ -7184,7 +7187,10 @@ label.sdcam { display: inline-block; }
         if (tem("aviso")) P("aviso", "Avisadores (sirenes)", trazida + `<div class="sdg">${sdIn("sd.ev.avisoHora", "Hora do teste das sirenes", 3, "time")}</div>` + sdLista("aviso"));
         if (tem("mod") || slot("catracas") || slot("elev")) P("mod", "Módulos", trazida + sdLista("mod") + sdFotos("catracas") + sdFotos("elev"));
         if (tem("rep") || slot("repet")) P("rep", "Repetidora", trazida + sdLista("rep") + sdFotos("repet"));
-        if (slot("press")) P("press", "Pressurização", sdFotos("press"));
+        // fotos de pressurização: o lugar "press" e os outros lugares de pressurização que vêm depois dele no Word (ex.: Apêndice H)
+        const iP = I.slots.findIndex((s) => s.k === "press");
+        const pressX = iP < 0 ? [] : I.slots.slice(iP + 1).filter((s) => /^x\d+$/.test(s.k) && /PRESSURIZ/i.test(s.tit || ""));
+        if (slot("press") || pressX.length) P("press", "Pressurização", (slot("press") ? sdFotos("press") : "") + pressX.map((s) => sdFotos(s.k)).join(""));
         if (tem("ac")) P("ac", "Locais sem acesso", trazida + sdLista("ac", "Nenhum local sem acesso neste ensaio."));
         if (tem("nc") || tem("inter") || tem("nctx"))
           P(
@@ -7195,7 +7201,7 @@ label.sdcam { display: inline-block; }
               (tem("nctx") ? '<p style="margin-top:14px"><b>Apontamentos (texto e fotos)</b></p><p class="sm">Cada apontamento sai no Word como no relatório anterior: título em negrito, a descrição e as fotos logo abaixo.</p>' + sdLista("nctx", "Nenhum apontamento.") : "") + (tem("inter") ? '<p style="margin-top:14px"><b>Nas interfaces</b></p>' + sdLista("inter", "Nenhuma não conformidade nas interfaces.") : ""),
           );
         if (["c4", "c6", "c7", "c12"].some((k) => I.tem[k] && e.chk[k].length)) P("chk", "Checklists", sdChk());
-        const outras = I.slots.filter((s) => /^x\d+$/.test(s.k));
+        const outras = I.slots.filter((s) => /^x\d+$/.test(s.k) && !pressX.includes(s));
         if (outras.length) P("outras", "Outras fotos", outras.map((s) => sdFotos(s.k)).join(""));
         return secs;
       }
