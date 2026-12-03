@@ -686,7 +686,7 @@ label.sdcam { display: inline-block; }
 .sdlb img{max-width:96vw;max-height:80vh;object-fit:contain}.sdlb .lbb{display:flex;gap:10px;margin-top:12px}
 .sdf img{cursor:zoom-in}
 .sdass{display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--l)}.sdassimg{width:150px;height:56px;display:flex;align-items:center;justify-content:center;background:#fff;border:1px solid var(--l);border-radius:6px}.sdassimg img{max-width:146px;max-height:52px}.sdass .sdcam{margin:4px 4px 0 0}
-.sddev{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0 4px}.sddev img,.sddev .sdph{width:64px;height:48px;object-fit:cover;border-radius:6px;border:1px solid var(--l);font-size:10px;line-height:48px;text-align:center;color:var(--d)}.sddev .sdcam{margin:0}
+.sddev{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0 4px}.sddev img,.sddev .sdph{width:64px;height:48px;object-fit:cover;border-radius:6px;border:1px solid var(--l);font-size:10px;line-height:48px;text-align:center;color:var(--d)}.sddev .sdcam{margin:0}.sddev .sdf1{display:inline-flex;align-items:center;gap:2px}.sddev .sdf1 .b.s{padding:2px 8px;min-height:0}
 .sdtopo .top{flex-wrap:wrap;gap:6px}.sdtopo h3{margin:4px 0 0;font-size:16px}
 .sdbar{display:flex;gap:8px;margin:6px 0}.sdbar input{flex:1}
 .b.on{background:#1d4ed8;color:#fff}
@@ -6884,8 +6884,11 @@ label.sdcam { display: inline-block; }
       }
       function sdDevFotosSlot(sk, i) {
         if (!S.sdB || !(S.sdB.info.slots.some((y) => y.k === sk) || (sk === "nctx" && S.sdB.info.tem.nctx))) return "";
-        const fs = (S.sd.fotos[sk] || []).filter((f) => String(f.dev ?? "") === String(i));
-        return `<div class="sddev"><span class="sm">${fs.length ? `<span class="chip ok">${fs.length} foto${fs.length > 1 ? "s" : ""}</span>` : '<span class="chip warn">sem foto</span>'}</span>${fs.map((f) => sdThumb(f)).join("")}<label class="b s sdcam">Tirar foto<input type="file" accept="image/*" capture="environment" data-sdfoto="${sk}" data-sddev="${i}" hidden></label><label class="b o s sdcam">Galeria<input type="file" accept="image/*" multiple data-sdfoto="${sk}" data-sddev="${i}" data-gal hidden></label></div>`;
+        const todas = S.sd.fotos[sk] || [],
+          fs = todas.filter((f) => String(f.dev ?? "") === String(i));
+        // cada foto com o botão × para apagar (só esta foto)
+        const del = (f) => (sdEditavel() ? `<button class="b o s" data-a="sdFotoDel" data-k="${sk}" data-i="${todas.indexOf(f)}" title="Apagar esta foto">×</button>` : "");
+        return `<div class="sddev"><span class="sm">${fs.length ? `<span class="chip ok">${fs.length} foto${fs.length > 1 ? "s" : ""}</span>` : '<span class="chip warn">sem foto</span>'}</span>${fs.map((f) => `<span class="sdf1">${sdThumb(f)}${del(f)}</span>`).join("")}<label class="b s sdcam">Tirar foto<input type="file" accept="image/*" capture="environment" data-sdfoto="${sk}" data-sddev="${i}" hidden></label><label class="b o s sdcam">Galeria<input type="file" accept="image/*" multiple data-sdfoto="${sk}" data-sddev="${i}" data-gal hidden></label></div>`;
       }
       function sdLista(k, vazio) {
         const l = S.sd.ev[k];
