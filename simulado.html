@@ -6139,6 +6139,28 @@ label.sdcam { display: inline-block; }
               relRoot.appendChild(r);
               return { id, w: f.w, h: f.h, arq };
             });
+          // medições sem lugar de foto no Word anterior: as fotos novas entram logo abaixo da tabela da medição
+          for (const k of ["alim", "lacos", "sirenes"]) {
+            const tem = (rid[k] || []).length || (ridPar[k] || []).length || rid[`${k}__1`];
+            if (!tem || !T[k] || els(body, "p").some((q) => textoP(q) === `[[F:${k}]]`)) continue;
+            let ref = T[k];
+            const nx = ref.nextElementSibling;
+            if (nx && eh(nx, "p") && /^\s*Tabela/i.test(textoP(nx))) ref = nx;
+            const modelo = els(body, "p").find((q) => /^\s*Figura/i.test(textoP(q)) && !q.getElementsByTagNameNS(WNS, "drawing").length && !acima(q, "tbl"));
+            const mp = mk(docX, "p"),
+              cp = mk(docX, "p"),
+              ppM = mk(docX, "pPr");
+            ppM.appendChild(mk(docX, "jc", { val: "center" }));
+            mp.appendChild(ppM);
+            mp.appendChild(run(docX, `[[F:${k}]]`));
+            const pp = modelo && filhos(modelo, "pPr")[0];
+            const ppC = pp ? pp.cloneNode(true) : mk(docX, "pPr");
+            if (!pp) ppC.appendChild(mk(docX, "jc", { val: "center" }));
+            cp.appendChild(ppC);
+            cp.appendChild(run(docX, "Figura"));
+            ref.parentNode.insertBefore(mp, ref.nextSibling);
+            mp.parentNode.insertBefore(cp, mp.nextSibling);
+          }
           for (const p of els(body, "p")) {
             const mm = textoP(p).match(/^\[\[F:(\w+)\]\]$/);
             if (!mm) continue;
@@ -6588,7 +6610,7 @@ label.sdcam { display: inline-block; }
         const fotos = {},
           legendas = {},
           pares = {};
-        for (const s of [...I.slots, ...(I.tem && I.tem.nctx ? [{ k: "nctx", tit: "" }] : [])]) {
+        for (const s of [...sdSlotsTodos(I), ...(I.tem && I.tem.nctx ? [{ k: "nctx", tit: "" }] : [])]) {
           const l0 = (e.fotos[s.k] || []).filter((f) => bytesDe[f.id]);
           // fotos ligadas a um dispositivo pontual: saem 2 por linha, cada uma com a legenda do dispositivo
           const devs = sdDevs(e, s.k),
@@ -6730,7 +6752,7 @@ label.sdcam { display: inline-block; }
       }
       // em que lugar de foto cai a foto tirada a partir de uma linha de eventos
       function sdSlotDoEv(evk, r) {
-        const tem = (x) => S.sdB && (S.sdB.info.slots.some((y) => y.k === x) || (x === "nctx" && S.sdB.info.tem.nctx));
+        const tem = (x) => S.sdB && (sdSlotsTodos(S.sdB.info).some((y) => y.k === x) || (x === "nctx" && S.sdB.info.tem.nctx));
         const op = Object.keys(SD_FOTO_EV).filter((x) => SD_FOTO_EV[x] === evk && tem(x));
         if (op.length < 2) return op[0] || "";
         const t = (r || []).join(" ").toUpperCase();
@@ -6800,7 +6822,7 @@ label.sdcam { display: inline-block; }
       function sdResumo(k) {
         const e = S.sd;
         const nf = (...ks) => ks.reduce((n, x) => n + (e.fotos[x] || []).length, 0);
-        const tem = (...ks) => ks.some((x) => S.sdB && S.sdB.info.slots.some((y) => y.k === x));
+        const tem = (...ks) => ks.some((x) => S.sdB && sdSlotsTodos(S.sdB.info).some((y) => y.k === x));
         const ft = (...ks) => {
           const n = nf(...ks);
           return n ? `${n} foto${n > 1 ? "s" : ""}` : tem(...ks) ? "sem foto" : "";
@@ -6838,6 +6860,17 @@ label.sdcam { display: inline-block; }
         return `<div class="card"><details class="eq" data-k="sd:${k}"${S.ab["sd:" + k] ? " open" : ""}><summary class="sp"><b class="rd">${tit}</b><span class="chip ${c}" data-sdchip="${k}"${t ? "" : ' style="display:none"'}>${esc(t)}</span>${k === "chk" && sdVistoMap()["sd:chk"] ? '<span class="vis" title="Já aberto">&#10004;</span>' : ""}</summary><div style="margin-top:8px">${corpo}</div></details></div>`;
       };
       const SD_MEDK = ["alim", "lacos", "sirenes"];
+      // lugares de foto do documento + os das medições (fontes/baterias, laços, sirenes), que existem sempre:
+      // se o relatório anterior não tinha foto da medição, a foto nova entra logo abaixo da tabela da medição
+      const SD_MED_LEG = { alim: "Medição de tensão e corrente – fonte primária e baterias", lacos: "Medição de tensão e corrente dos laços", sirenes: "Medição de tensão e corrente dos circuitos de sirenes" };
+      function sdSlotsTodos(I) {
+        I = I || (S.sdB && S.sdB.info) || { slots: [], tem: {} };
+        const l = [...(I.slots || [])];
+        SD_MEDK.forEach((k) => {
+          if (!l.some((s) => s.k === k) && I.tem && I.tem[k]) l.push({ k, tit: SD_MED_LEG[k], auto: 1 });
+        });
+        return l;
+      }
       const sdBuscaBox = (k, n) =>
         n >= 6
           ? `<div class="sdbar"><input class="sdbusca" data-sdbusca="${k}" value="${esc((S.sdBusca || {})[k] || "")}" placeholder="Buscar por TAG ou local…" autocomplete="off">${SD_MEDK.includes(k) ? `<button type="button" class="b o s${(S.sdSoPend || {})[k] ? " on" : ""}" data-a="sdSoPend" data-k="${k}">Só pendentes</button>` : ""}</div>`
@@ -6886,7 +6919,7 @@ label.sdcam { display: inline-block; }
         return sk ? sdDevFotosSlot(sk, i) : "";
       }
       function sdDevFotosSlot(sk, i) {
-        if (!S.sdB || !(S.sdB.info.slots.some((y) => y.k === sk) || (sk === "nctx" && S.sdB.info.tem.nctx))) return "";
+        if (!S.sdB || !(sdSlotsTodos(S.sdB.info).some((y) => y.k === sk) || (sk === "nctx" && S.sdB.info.tem.nctx))) return "";
         const todas = S.sd.fotos[sk] || [],
           fs = todas.filter((f) => String(f.dev ?? "") === String(i));
         // cada foto com o botão × para apagar (só esta foto)
@@ -6917,7 +6950,7 @@ label.sdcam { display: inline-block; }
       }
       function sdFotos(k) {
         const e = S.sd,
-          s = S.sdB && S.sdB.info.slots.find((x) => x.k === k);
+          s = S.sdB && sdSlotsTodos(S.sdB.info).find((x) => x.k === k);
         if (!s) return "";
         const fs = e.fotos[k] || [];
         return `<div class="sdfotos"><div class="sm"><b>Fotos${SD_FOTO[k] ? " – " + SD_FOTO[k] : /^x\d+$/.test(k) && s.tit ? " – " + esc(s.tit) : ""}</b>${fs.length ? ` <span class="chip">${fs.length}</span>` : ' <span class="chip warn"> sem foto</span>'}</div>
