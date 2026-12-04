@@ -3562,7 +3562,7 @@ label.sdcam { display: inline-block; }
         } else if (root === "sd") {
           const e = S.sd;
           if (!sdEditavel()) return;
-          later("sd:" + e.id, () => gravar("sdaiEnsaios", e.id, sdDoc(e)));
+          later("sd:" + e.id, () => sdSalvaEnsaio(e));
         } else if (root === "cli") {
           const c = S.cli;
           later("cli:" + c.id, () => gravar("clientes", c.id, c));
@@ -6427,6 +6427,28 @@ label.sdcam { display: inline-block; }
 
       /* ---- ensaio <-> documento do banco (o conteúdo vai como texto: o Firestore não aceita lista dentro de lista) ---- */
       const SD_TOPO = ["id", "clienteId", "equipeId", "mp", "status", "data", "autorId", "autorNome", "criadoEm", "encerradoEm", "encerradoPor"];
+      // antes de gravar, junta as fotos que outro aparelho/aba já gravou (ex.: celular tirando foto e computador aberto ao mesmo tempo):
+      // assim uma tela aberta há mais tempo nunca apaga as fotos tiradas em outra. Foto apagada com o × não volta.
+      const sdFotoApagadas = new Set();
+      async function sdSalvaEnsaio(e) {
+        try {
+          const rem = await DB.get("sdaiEnsaios", e.id);
+          const rf = rem && rem.json ? JSON.parse(rem.json).fotos || {} : {};
+          const tem = new Set(Object.values(e.fotos || {}).flat().map((f) => f.id));
+          let novas = 0;
+          for (const [k, l] of Object.entries(rf))
+            for (const f of l || [])
+              if (f && f.id && !tem.has(f.id) && !sdFotoApagadas.has(f.id)) {
+                (e.fotos[k] = e.fotos[k] || []).push(f);
+                tem.add(f.id);
+                novas++;
+              }
+          if (novas && S.sd === e) render();
+        } catch (x) {
+          console.error(x);
+        }
+        return gravar("sdaiEnsaios", e.id, sdDoc(e));
+      }
       function sdDoc(e) {
         const d = {},
           r = {};
@@ -7709,6 +7731,7 @@ label.sdcam { display: inline-block; }
             f = e && (e.fotos[k] || [])[+el.dataset.i];
           if (!sdEditavel() || !f || !confirm("Remover esta foto?")) return;
           e.fotos[k].splice(+el.dataset.i, 1);
+          sdFotoApagadas.add(f.id);
           const m = sdFotoMem.get(f.id);
           if (m) {
             URL.revokeObjectURL(m.url);
@@ -7749,7 +7772,7 @@ label.sdcam { display: inline-block; }
             e.encerradoEm = Date.now();
             e.encerradoPor = meuNome();
             sdSolta(e.id);
-            gravar("sdaiEnsaios", e.id, sdDoc(e));
+            sdSalvaEnsaio(e);
             toast("Simulado encerrado e guardado no diário");
             render();
           } catch (err) {
@@ -7763,7 +7786,7 @@ label.sdcam { display: inline-block; }
           e.status = "andamento";
           e.encerradoEm = 0;
           e.encerradoPor = "";
-          gravar("sdaiEnsaios", e.id, sdDoc(e));
+          sdSalvaEnsaio(e);
           render();
         },
         sdDel() {
