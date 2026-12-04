@@ -5552,6 +5552,8 @@ label.sdcam { display: inline-block; }
           if ((/SIRENE|SINALIZ|AUDIOVIS/.test(t) && medida) || /\bNAC\b/.test(t)) return "sirenes";
           if (/LOOP|LACO/.test(t)) return "lacos";
           if (medida && /CENTRAL|ALIMENTA|FONTE|BATERIA/.test(t)) return "alim";
+          if (/ALIMENTA/.test(t) && /CENTRAL|ENTRADA|FONTE|BATERIA/.test(t)) return "alim"; // ex.: "Alimentação de Entrada da Central"
+          if (/CIRCUITO/.test(t) && /SIRENE/.test(t)) return "sirenes"; // ex.: "Circuito de Sirenes – Guarita"
           if (/ACIONADOR/.test(t)) return "acion";
           if (/DETECTOR/.test(t)) return "det";
           if (dispositivo) return "";
@@ -6469,14 +6471,34 @@ label.sdcam { display: inline-block; }
         info.exec = info.exec || [];
         // documentos lidos antes de o sistema reconhecer alguma legenda: a foto "Outras" vira o lugar certo (ex.: medição da bateria -> Alimentação)
         const alias = {};
+        const semNum = (t) =>
+          String(t || "")
+            .toUpperCase()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/^[^A-Z]*(S\s+\d+\s+)?/, "")
+            .replace(/^[\d\s‐‑\-–.:]+/, "")
+            .trim();
+        const dup = new Set();
         for (const sl of info.slots) {
           if (!/^x\d+$/.test(sl.k)) continue;
           const nk = SDAI.classifica("Figura " + (sl.tit || ""));
-          if (["alim", "lacos", "sirenes"].includes(nk) && !info.slots.some((t) => t.k === nk)) {
+          if (!["alim", "lacos", "sirenes"].includes(nk)) continue;
+          const ja = info.slots.find((t) => t.k === nk);
+          if (!ja) {
             alias[sl.k] = nk;
             sl.k = nk;
+          } else {
+            // o mesmo lugar repetido em outra parte do Word (ex.: seção 10 e apêndice): recebe as mesmas fotos
+            const a = semNum(ja.tit),
+              b = semNum(sl.tit);
+            if (a && b && (a.includes(b) || b.includes(a))) {
+              alias[sl.k] = nk;
+              dup.add(sl);
+            }
           }
         }
+        info.slots = info.slots.filter((sl) => !dup.has(sl));
         return { ...doc, info, alias };
       };
       // fotos já tiradas no lugar antigo ("Outras") passam para o lugar reconhecido
