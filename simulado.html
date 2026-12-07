@@ -651,6 +651,8 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
   .shell > nav{position:fixed}
 }
 /* ===== Simulado SDAI ===== */
+.sdgrupo { border-left: 3px solid var(--warn, #d97706); }
+.sdgadd { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .sdg { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 0 8px; }
 .sdg > * { grid-column: span 12; min-width: 0; }
 .sdg > .s1 { grid-column: span 2; }
@@ -6040,15 +6042,80 @@ label.sdcam { display: inline-block; }
             if (t && rows) preencheVar(docX, t, 1, rows);
           };
           lista2(T.acA, ANT.ac);
+          // não conformidades por grupo: as linhas ligadas a um grupo (apontamento) saem numa tabela própria,
+          // logo abaixo do título e da descrição do grupo; as sem grupo ficam na tabela geral
+          const ncGrupos = {};
+          let ncTpl = null,
+            ncTiradaCap = false,
+            ncCapTpl = null,
+            ncCols = null;
           if (T.nc && E.nc) {
+            const ids = new Set((E.nctx || []).map((it) => it[2]).filter(Boolean));
+            const soltas = [];
+            for (const r of E.nc) {
+              const g = r[8];
+              if (g && ids.has(g)) (ncGrupos[g] = ncGrupos[g] || []).push(r.slice(0, 8));
+              else soltas.push(r.slice(0, 8));
+            }
+            if (Object.keys(ncGrupos).length) {
+              ncTpl = T.nc.cloneNode(true);
+              limpaIds(ncTpl);
+              const cp = T.nc.nextElementSibling;
+              if (cp && eh(cp, "p") && /^\s*Tabela\b/i.test(textoP(cp))) {
+                ncCapTpl = cp.cloneNode(true);
+                limpaIds(ncCapTpl);
+                Array.from(ncCapTpl.getElementsByTagNameNS(WNS, "bookmarkStart")).concat(Array.from(ncCapTpl.getElementsByTagNameNS(WNS, "bookmarkEnd"))).forEach((x) => x.parentNode.removeChild(x));
+              }
+            }
+            E.nc = soltas;
             const cols = colsDe(T.nc);
-            if (!colsPadrao(cols)) E.nc = E.nc.map((r) => paraTabela(r, cols));
+            if (!colsPadrao(cols)) {
+              ncCols = cols;
+              E.nc = E.nc.map((r) => paraTabela(r, cols));
+            }
           }
           if (T.aviso && E.aviso) {
             const cols = colsAv(T.aviso);
             if (!colsPadrao(cols)) E.aviso = E.aviso.map((r) => cols.map((c) => (c < 0 ? "" : c === 5 ? (r[5] ? `${D} – ${r[5]}h` : D) : r[c] || "")));
           }
-          for (const k of ["ac", "nc", "inter", "acion", "det", "aviso", "mod", "rep"]) lista2(T[k], E[k]);
+          for (const k of ["ac", "nc", "inter", "acion", "det", "aviso", "mod", "rep"]) {
+            // todas as não conformidades estão em grupos: a tabela geral sai (com a legenda e o parágrafo que a apresentava)
+            if (k === "nc" && ncTpl && !E.nc.length) continue;
+            lista2(T[k], E[k]);
+          }
+          if (T.nc && !els(body, "p").some((q) => /^\[\[NCTXT\]\]/.test(textoP(q))) && (E.nctx || []).some((it) => String(it[0] || it[1] || "").trim())) {
+            // Word anterior sem apontamentos em texto: o lugar dos grupos fica logo abaixo da tabela (e da legenda)
+            let ref = T.nc;
+            const cp = T.nc.nextElementSibling;
+            if (cp && eh(cp, "p") && /^\s*Tabela\b/i.test(textoP(cp))) ref = cp;
+            const np = mk(docX, "p"),
+              rb = mk(docX, "rPr");
+            rb.appendChild(mk(docX, "b"));
+            np.appendChild(run(docX, "[[NCTXT]]", rb));
+            np.appendChild(run(docX, "", null));
+            ref.parentNode.insertBefore(np, ref.nextSibling);
+          }
+          if (ncTpl && !E.nc.length) {
+            const tira = (x) => x && x.parentNode && x.parentNode.removeChild(x);
+            const cp = T.nc.nextElementSibling;
+            if (cp && eh(cp, "p") && /^\s*Tabela\b/i.test(textoP(cp))) {
+              tira(cp);
+              ncTiradaCap = true;
+            }
+            // parágrafos logo acima da tabela no formato de apontamento ("Lojas não conformes - …") e vazios
+            let a = T.nc.previousElementSibling;
+            while (a && eh(a, "p") && !ehTitulo(estilo(a)) && !a.getElementsByTagNameNS(WNS, "drawing").length) {
+              const t = textoP(a).trim(),
+                ant = a.previousElementSibling;
+              if (!t) tira(a);
+              else if (/^.{3,80}?\s+[-–]\s+\S/.test(t)) {
+                tira(a);
+                break;
+              } else break;
+              a = ant;
+            }
+            tira(T.nc);
+          }
           if (T.aviso && E.avisoHora) {
             let c = T.aviso.nextElementSibling;
             for (let i = 0; c && i < 3; i++, c = c.nextElementSibling)
@@ -6067,6 +6134,21 @@ label.sdcam { display: inline-block; }
           const novos = [],
             rid = {};
           const TW = 4535; // largura de cada coluna (8 cm em twips; as duas somam a largura útil da página)
+          // põe/troca/tira (attrs null) uma propriedade do parágrafo respeitando a ordem que o Word exige
+          const PPR_ORD = ["pStyle", "keepNext", "keepLines", "pageBreakBefore", "framePr", "widowControl", "numPr", "suppressLineNumbers", "pBdr", "shd", "tabs", "suppressAutoHyphens", "kinsoku", "wordWrap", "overflowPunct", "topLinePunct", "autoSpaceDE", "autoSpaceDN", "bidi", "adjustRightInd", "snapToGrid", "spacing", "ind", "contextualSpacing", "mirrorIndents", "suppressOverlap", "jc", "textDirection", "textAlignment", "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr", "sectPr", "pPrChange"];
+          function poePPr(p, tag, attrs) {
+            let pp = filhos(p, "pPr")[0];
+            if (!pp) {
+              if (attrs == null) return;
+              pp = mk(docX, "pPr");
+              p.insertBefore(pp, p.firstChild);
+            }
+            filhos(pp, tag).forEach((x) => pp.removeChild(x));
+            if (attrs == null) return;
+            const io = PPR_ORD.indexOf(tag);
+            const dep = Array.from(pp.childNodes).find((c) => c.nodeType === 1 && PPR_ORD.indexOf(c.localName) > io);
+            pp.insertBefore(mk(docX, tag, attrs), dep || null);
+          }
           function tabelaFotos(itens, capModelo) {
             const W = `xmlns:w="${WNS}"`;
             const semBorda = ["top", "left", "bottom", "right", "insideH", "insideV"].map((b) => `<w:${b} w:val="nil"/>`).join("");
@@ -6089,8 +6171,9 @@ label.sdcam { display: inline-block; }
                 if (f) {
                   const pi = mk(docX, "p"),
                     pp = mk(docX, "pPr");
-                  pp.appendChild(mk(docX, "keepNext"));
-                  pp.appendChild(mk(docX, "spacing", { before: "120", after: "0" }));
+                  // sem "manter com o próximo": cada linha de fotos pode ir para a página seguinte sozinha
+                  // (a foto e a legenda ficam juntas porque a linha da tabela não se divide)
+                  pp.appendChild(mk(docX, "spacing", { before: "60", after: "0" }));
                   pp.appendChild(mk(docX, "jc", { val: "center" }));
                   pi.appendChild(pp);
                   const k2 = Math.min((7.6 * CM) / f.w, (5.5 * CM) / f.h);
@@ -6106,6 +6189,9 @@ label.sdcam { display: inline-block; }
                     if (!eh(c, "pPr")) cp.removeChild(c);
                   });
                   cp.setAttribute("data-leg", f.leg);
+                  poePPr(cp, "keepNext", { val: "0" });
+                  poePPr(cp, "pageBreakBefore", null);
+                  poePPr(cp, "spacing", { before: "0", after: "80" });
                   tc.appendChild(cp);
                 } else tc.appendChild(mk(docX, "p"));
                 tr.appendChild(tc);
@@ -6254,12 +6340,35 @@ label.sdcam { display: inline-block; }
               if (tit) q.appendChild(run(docX, tit + (linhasTx.length ? " - " : ""), rpT ? rpT.cloneNode(true) : null));
               if (linhasTx.length) q.appendChild(run(docX, linhasTx[0], rpB ? rpB.cloneNode(true) : null));
               p.parentNode.insertBefore(q, p);
+              const pars = [q];
               linhasTx.slice(1).forEach((l) => {
                 const q2 = novoP();
                 q2.appendChild(run(docX, l, rpB ? rpB.cloneNode(true) : null));
                 p.parentNode.insertBefore(q2, p);
+                pars.push(q2);
+              });
+              // espaço menor entre o título do grupo e o que vem depois
+              pars.forEach((x, j) => {
+                poePPr(x, "pageBreakBefore", null);
+                poePPr(x, "spacing", { before: j ? "0" : "160", after: "60" });
               });
               const fs = (ridPar.nctx || []).filter((f) => String(f.dev) === String(i));
+              const rows = (it[2] && ncGrupos[it[2]]) || [];
+              if (rows.length && ncTpl) {
+                const tb = ncTpl.cloneNode(true);
+                preencheVar(docX, tb, 1, ncCols ? rows.map((r) => paraTabela(r, ncCols)) : rows);
+                p.parentNode.insertBefore(tb, p);
+                if (ncCapTpl) {
+                  const c2 = ncCapTpl.cloneNode(true);
+                  if (!trocaP(c2, /Lista de n[aã]o.?conformidades?.*$/i, () => "Não conformidades – " + (tit || "grupo " + (i + 1))))
+                    trocaP(c2, /(\d+\s*[-–]\s*\d+\s*).*$/, (m) => m[1] + "Não conformidades – " + (tit || "grupo " + (i + 1)));
+                  poePPr(c2, "spacing", { before: "40", after: fs.length ? "60" : "120" });
+                  c2.setAttribute("data-ncap", "1");
+                  p.parentNode.insertBefore(c2, p);
+                }
+              }
+              // título fica junto da tabela/fotos do grupo
+              if (rows.length || fs.length) pars.forEach((x) => poePPr(x, "keepNext", {}));
               if (fs.length && capM) p.parentNode.insertBefore(tabelaFotos(fs, capM), p);
             });
             p.parentNode.removeChild(p);
@@ -6324,6 +6433,81 @@ label.sdcam { display: inline-block; }
               if (ant && eh(ant, "p") && !textoP(ant).trim() && !ant.getElementsByTagNameNS(WNS, "drawing").length) ant.parentNode.removeChild(ant);
               p.parentNode.insertBefore(pi, p);
             }
+          }
+          // página: quebras de página manuais que sobraram do Word anterior (o conteúdo mudou de tamanho) e
+          // linhas vazias empilhadas antes de um título saem; o título passa a começar a página sozinho
+          {
+            const ps0 = filhos(body, "p");
+            const ini = ps0.findIndex((q) => ehTitulo1(estilo(q)) && norm(textoP(q)) && norm(textoP(q)) !== "SUMARIO");
+            const vazio = (q) => q && eh(q, "p") && !textoP(q).trim() && !["drawing", "pict", "br", "sectPr", "fldChar", "object"].some((t) => q.getElementsByTagNameNS(WNS, t).length) && !q.getElementsByTagNameNS("urn:schemas-microsoft-com:vml", "shape").length;
+            const soQuebra = (q) => q && eh(q, "p") && !textoP(q).trim() && !q.getElementsByTagNameNS(WNS, "drawing").length && !q.getElementsByTagNameNS(WNS, "sectPr").length && Array.from(q.getElementsByTagNameNS(WNS, "br")).some((b) => b.getAttributeNS(WNS, "type") === "page");
+            if (ini >= 0) {
+              const todos = Array.from(body.childNodes).filter((c) => c.nodeType === 1);
+              const i0 = todos.indexOf(ps0[ini]);
+              for (let i = i0 + 1; i < todos.length; i++) {
+                const c = todos[i];
+                if (!eh(c, "p") || !ehTitulo(estilo(c))) continue;
+                let a = c.previousElementSibling,
+                  nV = 0,
+                  quebra = false;
+                const lixo = [];
+                while (a && (vazio(a) || soQuebra(a))) {
+                  if (soQuebra(a)) quebra = true;
+                  else nV++;
+                  lixo.push(a);
+                  a = a.previousElementSibling;
+                }
+                if (quebra || nV >= 2) {
+                  lixo.forEach((x) => x.parentNode.removeChild(x));
+                  poePPr(c, "pageBreakBefore", {});
+                }
+              }
+              // quebra manual no meio do conteúdo (não antes de um título): sai, para a página aproveitar o espaço
+              for (const q of filhos(body, "p")) {
+                if (!soQuebra(q)) continue;
+                let n = q.nextElementSibling;
+                while (n && vazio(n)) n = n.nextElementSibling;
+                if (n && eh(n, "p") && ehTitulo(estilo(n))) continue;
+                if (filhos(body, "p").indexOf(q) <= ini) continue;
+                q.parentNode.removeChild(q);
+              }
+            }
+          }
+          // numeração das tabelas quando entram tabelas novas (uma por grupo de não conformidade):
+          // só o capítulo das não conformidades é renumerado; nas demais, o número geral anda o tanto que entrou/saiu
+          if (ncTpl) {
+            const ehCap = (p) =>
+              !p.getElementsByTagNameNS(WNS, "hyperlink").length && !p.getElementsByTagNameNS(WNS, "instrText").length && !/ndice|TableofFigures|Sum[aá]rio|TOC/i.test(estilo(p));
+            const RE = /^(\s*Tabela\s+)(?:(\d+)(\s+))?(\d+)(\s*[-–]\s*)(\d+)/;
+            const novas = els(body, "p").filter((p) => p.getAttribute("data-ncap") != null);
+            const m0 = novas.length && textoP(novas[0]).match(RE);
+            if (m0) {
+              const ch = m0[4];
+              let ativo = false,
+                off = ncTiradaCap ? -1 : 0,
+                ultG = null,
+                seq = 0;
+              for (const p of els(body, "p")) {
+                const m = textoP(p).match(RE);
+                if (!m || !ehCap(p)) continue;
+                const nova = p.getAttribute("data-ncap") != null;
+                if (m[4] === ch && !ativo) ativo = true;
+                if (!ativo) continue;
+                let g = m[2] != null ? +m[2] : null;
+                if (g != null) {
+                  if (nova) {
+                    g = ultG == null ? g : ultG + 1;
+                    if (ultG != null) off++;
+                  } else g = g + off;
+                  ultG = g;
+                }
+                let sq = m[6];
+                if (m[4] === ch) sq = String(++seq);
+                const novo = m[1] + (m[2] != null ? g + m[3] : "") + m[4] + m[5] + sq;
+                trocaP(p, RE, () => novo);
+              }
+            }
+            novas.forEach((p) => p.removeAttribute("data-ncap"));
           }
           // numeração das figuras: capítulo-sequência, como no original
           let cap1 = 0,
@@ -6478,6 +6662,7 @@ label.sdcam { display: inline-block; }
           e.ant[k] = e.ant[k] || [];
         }
         for (const k of ["acion", "det", "aviso", "mod", "rep", "ac", "nc", "inter", "nctx"]) e.ev[k] = e.ev[k] || [];
+        e.ev.nctx.forEach((it) => it && !it[2] && (it[2] = uid()));
         for (const k of ["c4", "c6", "c7", "c12"]) e.chk[k] = e.chk[k] || [];
         return e;
       }
@@ -6655,7 +6840,7 @@ label.sdcam { display: inline-block; }
         const fotos = {},
           legendas = {},
           pares = {};
-        for (const s of [...sdSlotsTodos(I), ...(I.tem && I.tem.nctx ? [{ k: "nctx", tit: "" }] : [])]) {
+        for (const s of [...sdSlotsTodos(I), ...(sdTemNctx(I) ? [{ k: "nctx", tit: "" }] : [])]) {
           const l0 = (e.fotos[s.k] || []).filter((f) => bytesDe[f.id]);
           // fotos ligadas a um dispositivo pontual: saem 2 por linha, cada uma com a legenda do dispositivo
           const devs = sdDevs(e, s.k),
@@ -6778,7 +6963,7 @@ label.sdcam { display: inline-block; }
         rep: () => ["", "", "Satisfatório", "Ativo", ""],
         ac: () => ["", "", "", "", ""],
         inter: () => ["", "", "", "", "", ""],
-        nctx: () => ["", ""],
+        nctx: () => ["", "", uid()],
       };
       const SD_FOTO = { alim: "centrais", lacos: "laços", sirenes: "laço das sirenes", acion: "acionadores", det: "detectores", aviso: "avisadores", modulos: "módulos", catracas: "catracas", elev: "elevadores", repet: "repetidora", press: "pressurização" };
       // fotos ligadas a um dispositivo pontual: lugar da foto -> lista de eventos de onde vem o dispositivo
@@ -6806,7 +6991,7 @@ label.sdcam { display: inline-block; }
       }
       // em que lugar de foto cai a foto tirada a partir de uma linha de eventos
       function sdSlotDoEv(evk, r, i) {
-        const tem = (x) => S.sdB && (sdSlotsTodos(S.sdB.info).some((y) => y.k === x) || (x === "nctx" && S.sdB.info.tem.nctx));
+        const tem = (x) => S.sdB && (sdSlotsTodos(S.sdB.info).some((y) => y.k === x) || (x === "nctx" && sdTemNctx(S.sdB.info)));
         const op = Object.keys(SD_FOTO_EV).filter((x) => SD_FOTO_EV[x] === evk && tem(x));
         if (op.length < 2) return op[0] || "";
         // a linha já tem foto num dos lugares: continua nele (não "some" foto já tirada)
@@ -6922,6 +7107,9 @@ label.sdcam { display: inline-block; }
       // lugares de foto do documento + os das medições (fontes/baterias, laços, sirenes), que existem sempre:
       // se o relatório anterior não tinha foto da medição, a foto nova entra logo abaixo da tabela da medição
       const SD_MED_LEG = { alim: "Medição de tensão e corrente – fonte primária e baterias", lacos: "Medição de tensão e corrente dos laços", sirenes: "Medição de tensão e corrente dos circuitos de sirenes" };
+      // grupos de não conformidade (apontamentos): existem quando o Word tem a tabela de NC ou apontamentos em texto
+      const sdTemNctx = (I) => !!(I && I.tem && (I.tem.nctx || I.tem.nc));
+      const SD_NC_GRUPOS = ["Acionadores manuais", "Detectores de fumaça", "Sirenes / avisadores", "Módulos"];
       const SD_PONTK = [["acion", "acion"], ["det", "det"], ["aviso", "aviso"], ["modulos", "mod"]];
       const SD_PONT_LEG = { acion: "Acionadores manuais", det: "Detectores", aviso: "Avisadores", modulos: "Módulos" };
       function sdSlotsTodos(I) {
@@ -6985,12 +7173,43 @@ label.sdcam { display: inline-block; }
         return sk ? sdDevFotosSlot(sk, i) : "";
       }
       function sdDevFotosSlot(sk, i) {
-        if (!S.sdB || !(sdSlotsTodos(S.sdB.info).some((y) => y.k === sk) || (sk === "nctx" && S.sdB.info.tem.nctx))) return "";
+        if (!S.sdB || !(sdSlotsTodos(S.sdB.info).some((y) => y.k === sk) || (sk === "nctx" && sdTemNctx(S.sdB.info)))) return "";
         const todas = S.sd.fotos[sk] || [],
           fs = todas.filter((f) => String(f.dev ?? "") === String(i));
         // cada foto com o botão × para apagar (só esta foto)
         const del = (f) => (sdEditavel() ? `<button class="b o s" data-a="sdFotoDel" data-k="${sk}" data-i="${todas.indexOf(f)}" title="Apagar esta foto">×</button>` : "");
         return `<div class="sddev"><span class="sm">${fs.length ? `<span class="chip ok">${fs.length} foto${fs.length > 1 ? "s" : ""}</span>` : '<span class="chip warn">sem foto</span>'}</span>${fs.map((f) => `<span class="sdf1">${sdThumb(f)}${del(f)}</span>`).join("")}<label class="b s sdcam">Tirar foto<input type="file" accept="image/*" capture="environment" data-sdfoto="${sk}" data-sddev="${i}" hidden></label><label class="b o s sdcam">Galeria<input type="file" accept="image/*" multiple data-sdfoto="${sk}" data-sddev="${i}" data-gal hidden></label></div>`;
+      }
+      // não conformidades do SDAI por grupo: cada grupo = título + descrição + tabela dos dispositivos + fotos
+      function sdNcBlocos(comTabela) {
+        const e = S.sd,
+          ed = sdEditavel(),
+          G = e.ev.nctx;
+        G.forEach((it) => !it[2] && (it[2] = uid()));
+        const ids = new Set(G.map((it) => it[2]));
+        const selG = (i) =>
+          `<div class="s6"><label>Grupo</label><select ${at(`sd.ev.nc.${i}.8`, true)}><option value="">— sem grupo (tabela geral) —</option>${G.map(
+            (it, j) => `<option value="${esc(it[2])}"${it[2] === e.ev.nc[i][8] ? " selected" : ""}>${esc(String(it[0] || "").trim() || "Grupo " + (j + 1))}</option>`,
+          ).join("")}</select></div>`;
+        const linha = (r, i) =>
+          `<div class="eq sdl"><div class="sdg">${sdCols("nc").map(([j, t, w, tp]) => sdIn(`sd.ev.nc.${i}.${j}`, t, w, tp)).join("")}${selG(i)}</div>${ed ? `<button class="b o s" data-a="sdRm" data-k="nc" data-i="${i}">remover</button>` : ""}</div>`;
+        const blocos = G.map((it, gi) => {
+          const meus = comTabela ? e.ev.nc.map((r, i) => [r, i]).filter(([r]) => r[8] === it[2]) : [];
+          return `<div class="eq sdgrupo"><div class="sdg">${sdIn(`sd.ev.nctx.${gi}.0`, "Título do grupo (sai em negrito)", 6)}${sdIn(`sd.ev.nctx.${gi}.1`, "Descrição", 6, "area")}</div>${
+            comTabela
+              ? `<p class="sm" style="margin:8px 0 4px"><b>Dispositivos deste grupo</b> (saem na tabela do grupo)</p>${meus.map(([r, i]) => linha(r, i)).join("") || '<p class="sm">Nenhum dispositivo — o grupo sai só com o texto e as fotos.</p>'}${ed ? `<button class="b o s" data-a="sdAdd" data-k="nc" data-g="${esc(it[2])}">+ dispositivo neste grupo</button>` : ""}`
+              : ""
+          }<p class="sm" style="margin:10px 0 4px"><b>Fotos do grupo</b> (saem logo abaixo da tabela)</p>${sdDevFotosSlot("nctx", gi)}${ed ? `<button class="b o s" data-a="sdRm" data-k="nctx" data-i="${gi}" style="margin-top:6px">remover grupo</button>` : ""}</div>`;
+        });
+        const soltas = comTabela ? e.ev.nc.map((r, i) => [r, i]).filter(([r]) => !r[8] || !ids.has(r[8])) : [];
+        return (
+          '<p><b>No SDAI</b></p><p class="sm">Cada grupo sai no Word assim: título em negrito e a descrição, a tabela com os dispositivos do grupo e, logo abaixo, as fotos.</p>' +
+          (blocos.join("") || '<p class="sm">Nenhum grupo ainda.</p>') +
+          (ed ? `<div class="sdgadd">${SD_NC_GRUPOS.map((t) => `<button class="b o s" data-a="sdNcG" data-t="${esc(t)}">+ ${esc(t)}</button>`).join("")}<button class="b o s" data-a="sdNcG" data-t="">+ outro grupo</button></div>` : "") +
+          (comTabela && (soltas.length || !G.length)
+            ? `<p style="margin-top:14px"><b>Sem grupo</b> <span class="sm">(saem na tabela geral, antes dos grupos)</span></p>${soltas.map(([r, i]) => linha(r, i)).join("") || '<p class="sm">Nenhuma.</p>'}${ed ? '<button class="b o s" data-a="sdAdd" data-k="nc">+ dispositivo sem grupo</button>' : ""}`
+            : "")
+        );
       }
       function sdLista(k, vazio) {
         const l = S.sd.ev[k];
@@ -7295,11 +7514,8 @@ label.sdcam { display: inline-block; }
           P(
             "nc",
             "Não conformidades",
-            trazida +
-              (tem("nc") ? "<p><b>No SDAI</b></p>" + sdLista("nc", "Nenhuma não conformidade no SDAI.") : "") +
-              (tem("nctx") ? '<p style="margin-top:14px"><b>Apontamentos (texto e fotos)</b></p><p class="sm">Cada apontamento sai no Word como no relatório anterior: título em negrito, a descrição e as fotos logo abaixo.</p>' + sdLista("nctx", "Nenhum apontamento.") : "") + (tem("inter") ? '<p style="margin-top:14px"><b>Nas interfaces</b></p>' + sdLista("inter", "Nenhuma não conformidade nas interfaces.") : ""),
-          );
-        if (["c4", "c6", "c7", "c12"].some((k) => I.tem[k] && e.chk[k].length)) P("chk", "Checklists", sdChk());
+            trazida + (tem("nc") || tem("nctx") ? sdNcBlocos(tem("nc")) : "") + (tem("inter") ? '<p style="margin-top:14px"><b>Nas interfaces</b></p>' + sdLista("inter", "Nenhuma não conformidade nas interfaces.") : ""),
+          );        if (["c4", "c6", "c7", "c12"].some((k) => I.tem[k] && e.chk[k].length)) P("chk", "Checklists", sdChk());
         const outras = I.slots.filter((s) => /^x\d+$/.test(s.k) && !pressX.includes(s));
         if (outras.length) P("outras", "Outras fotos", outras.map((s) => sdFotos(s.k)).join(""));
         return secs;
@@ -7714,7 +7930,18 @@ label.sdcam { display: inline-block; }
         sdAdd(el) {
           const k = el.dataset.k;
           if (!sdEditavel() || !SD_NOVA[k]) return;
-          S.sd.ev[k].push(SD_NOVA[k]());
+          const r = SD_NOVA[k]();
+          if (k === "nc" && el.dataset.g) {
+            while (r.length < 8) r.push("");
+            r[8] = el.dataset.g;
+          }
+          S.sd.ev[k].push(r);
+          afterChange("sd");
+          render();
+        },
+        sdNcG(el) {
+          if (!sdEditavel()) return;
+          S.sd.ev.nctx.push([el.dataset.t || "", "", uid()]);
           afterChange("sd");
           render();
         },
@@ -7735,6 +7962,12 @@ label.sdcam { display: inline-block; }
           if (!sdEditavel()) return;
           const rk = el.dataset.k,
             ri = +el.dataset.i;
+          if (rk === "nctx") {
+            const g = (S.sd.ev.nctx[ri] || [])[2],
+              n = (S.sd.ev.nc || []).filter((r) => g && r[8] === g).length;
+            if (!confirm(n ? `Remover este grupo? Os ${n} dispositivo(s) dele voltam para "sem grupo" e as fotos do grupo ficam sem dono.` : "Remover este grupo?")) return;
+            (S.sd.ev.nc || []).forEach((r) => g && r[8] === g && (r[8] = ""));
+          }
           S.sd.ev[rk].splice(ri, 1);
           for (const sk of Object.keys(SD_FOTO_EV))
             if (SD_FOTO_EV[sk] === rk)
