@@ -6142,10 +6142,11 @@ label.sdcam { display: inline-block; }
               return { id, w: f.w, h: f.h, arq };
             });
           // medições sem lugar de foto no Word anterior: as fotos novas entram logo abaixo da tabela da medição
-          for (const k of ["alim", "lacos", "sirenes"]) {
+          // (o mesmo para os pontuais sem foto no Word anterior: abaixo da tabela do apêndice de acionadores, detectores, avisadores, módulos)
+          for (const [k, tk] of [["alim", "alim"], ["lacos", "lacos"], ["sirenes", "sirenes"], ["acion", "acion"], ["det", "det"], ["aviso", "aviso"], ["modulos", "mod"]]) {
             const tem = (rid[k] || []).length || (ridPar[k] || []).length || rid[`${k}__1`];
-            if (!tem || !T[k] || els(body, "p").some((q) => textoP(q) === `[[F:${k}]]`)) continue;
-            let ref = T[k];
+            if (!tem || !T[tk] || els(body, "p").some((q) => textoP(q) === `[[F:${k}]]`)) continue;
+            let ref = T[tk];
             const nx = ref.nextElementSibling;
             if (nx && eh(nx, "p") && /^\s*Tabela/i.test(textoP(nx))) ref = nx;
             const modelo = els(body, "p").find((q) => /^\s*Figura/i.test(textoP(q)) && !q.getElementsByTagNameNS(WNS, "drawing").length && !acima(q, "tbl"));
@@ -6665,7 +6666,15 @@ label.sdcam { display: inline-block; }
           const nomeLeg = (f) => {
             const d = dv(f);
             if (!d) return String(f.desc || "").trim();
-            if (SD_FOTO_EV[s.k]) return `${SD_DEV_TIT[s.k] || "Dispositivo"} – ${d.nome || "item " + (+f.dev + 1)}`;
+            if (SD_FOTO_EV[s.k]) {
+              // módulo que caiu no lugar de catracas/elevador mas não é catraca/elevador: legenda "Módulo"
+              let tt = SD_DEV_TIT[s.k] || "Dispositivo";
+              if (s.k === "catracas" || s.k === "elev") {
+                const lin = ((e.ev.mod || [])[+f.dev] || []).join(" ").toUpperCase();
+                if (!(s.k === "catracas" ? /CATRACA/ : /ELEV/).test(lin)) tt = "Módulo";
+              }
+              return `${tt} – ${d.nome || "item " + (+f.dev + 1)}`;
+            }
             const m = sdMedDe(s.k, f);
             return (m ? (m === "corrente" ? "Corrente" : "Tensão") + " – " : "") + d.nome;
           };
@@ -6771,13 +6780,14 @@ label.sdcam { display: inline-block; }
         inter: () => ["", "", "", "", "", ""],
         nctx: () => ["", ""],
       };
-      const SD_FOTO = { alim: "centrais", lacos: "laços", sirenes: "laço das sirenes", acion: "acionadores", det: "detectores", catracas: "catracas", elev: "elevadores", repet: "repetidora", press: "pressurização" };
+      const SD_FOTO = { alim: "centrais", lacos: "laços", sirenes: "laço das sirenes", acion: "acionadores", det: "detectores", aviso: "avisadores", modulos: "módulos", catracas: "catracas", elev: "elevadores", repet: "repetidora", press: "pressurização" };
       // fotos ligadas a um dispositivo pontual: lugar da foto -> lista de eventos de onde vem o dispositivo
-      const SD_FOTO_EV = { acion: "acion", det: "det", catracas: "mod", elev: "mod", repet: "rep", nctx: "nctx" };
-      const SD_DEV_TIT = { acion: "Acionador manual", det: "Detector", catracas: "Catraca", elev: "Elevador", repet: "Repetidora", nctx: "Não conformidade" };
+      const SD_FOTO_EV = { acion: "acion", det: "det", aviso: "aviso", catracas: "mod", elev: "mod", modulos: "mod", repet: "rep", nctx: "nctx" };
+      const SD_DEV_TIT = { acion: "Acionador manual", det: "Detector", aviso: "Avisador", catracas: "Catraca", elev: "Elevador", modulos: "Módulo", repet: "Repetidora", nctx: "Não conformidade" };
       function sdDevNome(evk, r) {
         if (!r) return "";
         if (evk === "nctx") return (String(r[0] || "").trim() || String(r[1] || "").split("\n")[0].trim()).slice(0, 90).replace(/[.;,\s]+$/, "");
+        if (evk === "aviso") return [String(r[1] || "").trim(), String(r[4] || "").trim()].filter(Boolean).join(" – ") || String(r[0] || "").trim();
         const tag = String((evk === "rep" ? r[1] : r[5]) || "").trim(),
           loc = String((evk === "rep" ? r[4] : r[6]) || "").trim(),
           end = evk === "rep" ? "" : String(r[4] || "").trim();
@@ -6787,7 +6797,7 @@ label.sdcam { display: inline-block; }
       // lista de "dispositivos" de um lugar de foto: pontuais (eventos) ou linhas de medição; null = lugar sem dispositivos
       function sdDevs(e, k) {
         const evk = SD_FOTO_EV[k];
-        if (evk) return (e.ev[evk] || []).map((r) => ({ nome: sdDevNome(evk, r), pre: evk !== "rep" && evk !== "nctx" ? r[0] || "" : "" }));
+        if (evk) return (e.ev[evk] || []).map((r) => ({ nome: sdDevNome(evk, r), pre: evk !== "rep" && evk !== "nctx" && evk !== "aviso" ? r[0] || "" : "" }));
         if (["alim", "lacos", "sirenes"].includes(k)) {
           const rot = (S.sdB && S.sdB.info.rot[k]) || [];
           return (e.med[k] || []).map((_, i) => ({ nome: rot[i] || "Linha " + (i + 1), pre: "" }));
@@ -6795,10 +6805,15 @@ label.sdcam { display: inline-block; }
         return null;
       }
       // em que lugar de foto cai a foto tirada a partir de uma linha de eventos
-      function sdSlotDoEv(evk, r) {
+      function sdSlotDoEv(evk, r, i) {
         const tem = (x) => S.sdB && (sdSlotsTodos(S.sdB.info).some((y) => y.k === x) || (x === "nctx" && S.sdB.info.tem.nctx));
         const op = Object.keys(SD_FOTO_EV).filter((x) => SD_FOTO_EV[x] === evk && tem(x));
         if (op.length < 2) return op[0] || "";
+        // a linha já tem foto num dos lugares: continua nele (não "some" foto já tirada)
+        if (i != null) {
+          const ja = op.find((x) => ((S.sd && S.sd.fotos[x]) || []).some((f) => String(f.dev ?? "") === String(i)));
+          if (ja) return ja;
+        }
         const t = (r || []).join(" ").toUpperCase();
         if (/CATRACA/.test(t) && op.includes("catracas")) return "catracas";
         if (/ELEV/.test(t) && op.includes("elev")) return "elev";
@@ -6879,7 +6894,7 @@ label.sdcam { display: inline-block; }
             ok = rs.filter((r) => String(r[k === "alim" ? 1 : 2] || "").trim()).length;
           return R(rs.length && ok === rs.length && nf(k) ? "ok" : "", junta(`${ok}/${rs.length}`, ft(k)));
         }
-        if (k === "mod") return R("", junta(String(e.ev.mod.length), ft("catracas", "elev")));
+        if (k === "mod") return R("", junta(String(e.ev.mod.length), ft("catracas", "elev", "modulos")));
         if (k === "rep") return R("", junta(String(e.ev.rep.length), ft("repet")));
         if (k === "press") return R(nf("press") ? "ok" : "", ft("press") || "sem foto");
         if (k === "nc") {
@@ -6907,11 +6922,18 @@ label.sdcam { display: inline-block; }
       // lugares de foto do documento + os das medições (fontes/baterias, laços, sirenes), que existem sempre:
       // se o relatório anterior não tinha foto da medição, a foto nova entra logo abaixo da tabela da medição
       const SD_MED_LEG = { alim: "Medição de tensão e corrente – fonte primária e baterias", lacos: "Medição de tensão e corrente dos laços", sirenes: "Medição de tensão e corrente dos circuitos de sirenes" };
+      const SD_PONTK = [["acion", "acion"], ["det", "det"], ["aviso", "aviso"], ["modulos", "mod"]];
+      const SD_PONT_LEG = { acion: "Acionadores manuais", det: "Detectores", aviso: "Avisadores", modulos: "Módulos" };
       function sdSlotsTodos(I) {
         I = I || (S.sdB && S.sdB.info) || { slots: [], tem: {} };
         const l = [...(I.slots || [])];
         SD_MEDK.forEach((k) => {
           if (!l.some((s) => s.k === k) && I.tem && I.tem[k]) l.push({ k, tit: SD_MED_LEG[k], auto: 1 });
+        });
+        // pontuais (acionadores, detectores, avisadores, módulos): foto sempre disponível em cada dispositivo;
+        // se o relatório anterior não tinha foto, as fotos novas entram logo abaixo da tabela do apêndice
+        SD_PONTK.forEach(([k, tb]) => {
+          if (I.tem && I.tem[tb] && !l.some((s) => SD_FOTO_EV[s.k] === tb)) l.push({ k, tit: SD_PONT_LEG[k], auto: 1 });
         });
         return l;
       }
@@ -6959,7 +6981,7 @@ label.sdcam { display: inline-block; }
       }
       // fotos do próprio dispositivo (pontuais): tirar / galeria direto na linha, já ligadas a ele
       function sdDevFotos(k, i, r) {
-        const sk = sdSlotDoEv(k, r);
+        const sk = sdSlotDoEv(k, r, i);
         return sk ? sdDevFotosSlot(sk, i) : "";
       }
       function sdDevFotosSlot(sk, i) {
@@ -7261,8 +7283,8 @@ label.sdcam { display: inline-block; }
         if (tem("sirenes")) P("sirenes", "Circuitos das sirenes", sdMed("sirenes") + sdFotos("sirenes"));
         if (tem("acion")) P("acion", "Acionadores manuais", sdLista("acion", "Adicione cada acionador testado. A hora entra sozinha.") + sdFotos("acion"));
         if (tem("det")) P("det", "Detectores", sdLista("det", "Adicione cada detector testado. A hora entra sozinha.") + sdFotos("det"));
-        if (tem("aviso")) P("aviso", "Avisadores (sirenes)", trazida + `<div class="sdg">${sdIn("sd.ev.avisoHora", "Hora do teste das sirenes", 3, "time")}</div>` + sdLista("aviso"));
-        if (tem("mod") || slot("catracas") || slot("elev")) P("mod", "Módulos", trazida + sdLista("mod") + sdFotos("catracas") + sdFotos("elev"));
+        if (tem("aviso")) P("aviso", "Avisadores (sirenes)", trazida + `<div class="sdg">${sdIn("sd.ev.avisoHora", "Hora do teste das sirenes", 3, "time")}</div>` + sdLista("aviso") + sdFotos("aviso"));
+        if (tem("mod") || slot("catracas") || slot("elev")) P("mod", "Módulos", trazida + sdLista("mod") + sdFotos("catracas") + sdFotos("elev") + sdFotos("modulos"));
         if (tem("rep") || slot("repet")) P("rep", "Repetidora", trazida + sdLista("rep") + sdFotos("repet"));
         // fotos de pressurização: o lugar "press" e os outros lugares de pressurização que vêm depois dele no Word (ex.: Apêndice H)
         const iP = I.slots.findIndex((s) => s.k === "press");
