@@ -6392,6 +6392,37 @@ label.sdcam { display: inline-block; }
               relRoot.appendChild(r);
               return { id, w: f.w, h: f.h, arq };
             });
+          // documento padrão: foto de amostra (opcional) no fim de cada tópico de ensaio do capítulo 10
+          if (d.padrao)
+            for (const [k, , re] of SD_AMOSTRA) {
+              if (!(rid[k] || []).length && !(ridPar[k] || []).length) continue;
+              const h = els(body, "p").find((q) => ehTitulo(estilo(q)) && re.test(norm(textoP(q))));
+              if (!h) continue;
+              const nvH = +((estilo(h).match(/\d$/) || [9])[0]);
+              let ref = h;
+              for (let c = h.nextElementSibling; c; c = c.nextElementSibling) {
+                if (eh(c, "p") && ehTitulo(estilo(c)) && textoP(c).trim() && +((estilo(c).match(/\d$/) || [9])[0]) <= nvH) break;
+                if (c.getElementsByTagNameNS(WNS, "sectPr").length) break;
+                if (eh(c, "tbl") || textoP(c).trim()) ref = c;
+              }
+              const modelo = els(body, "p").find((q) => /^\s*Figura/i.test(textoP(q)) && !q.getElementsByTagNameNS(WNS, "drawing").length && !acima(q, "tbl"));
+              const mp = mk(docX, "p"),
+                cp = mk(docX, "p"),
+                ppM = mk(docX, "pPr");
+              ppM.appendChild(mk(docX, "jc", { val: "center" }));
+              mp.appendChild(ppM);
+              mp.appendChild(run(docX, `[[F:${k}]]`));
+              const pp = modelo && filhos(modelo, "pPr")[0];
+              const ppC = pp ? pp.cloneNode(true) : mk(docX, "pPr");
+              if (!pp) {
+                ppC.appendChild(mk(docX, "pStyle", { val: "Legenda" }));
+                ppC.appendChild(mk(docX, "jc", { val: "center" }));
+              }
+              cp.appendChild(ppC);
+              cp.appendChild(run(docX, "Figura"));
+              ref.parentNode.insertBefore(mp, ref.nextSibling);
+              mp.parentNode.insertBefore(cp, mp.nextSibling);
+            }
           // medições sem lugar de foto no Word anterior: as fotos novas entram logo abaixo da tabela da medição
           // (o mesmo para os pontuais sem foto no Word anterior: abaixo da tabela do apêndice de acionadores, detectores, avisadores, módulos)
           for (const [k, tk] of [["alim", "alim"], ["lacos", "lacos"], ["sirenes", "sirenes"], ["acion", "acion"], ["det", "det"], ["aviso", "aviso"], ["modulos", "mod"], ...(d.padrao ? [["press", "press"], ["repet", "rep"]] : [])]) {
@@ -6596,11 +6627,11 @@ label.sdcam { display: inline-block; }
               }
             };
             const semFoto = (k) => !(rid[k] || []).length && !(ridPar[k] || []).length;
-            if (!(E.rep || []).length && semFoto("repet")) {
+            if (!(E.rep || []).length && semFoto("repet") && semFoto("am_rep")) {
               corta(/^ENSAIO\W+REPETIDOR/);
               corta(/APENDICE G\W.*REPETIDOR/);
             }
-            if (!(E.press || []).length && semFoto("press")) {
+            if (!(E.press || []).length && semFoto("press") && semFoto("am_press")) {
               corta(/^ENSAIO\W+INTEGRACAO AO FLUXO DE PRESSURIZACAO/);
               corta(/APENDICE H\W.*PRESSURIZACAO/);
             }
@@ -7382,6 +7413,15 @@ label.sdcam { display: inline-block; }
         if (SD_MEDK.includes(k)) return sdRot(e, k)[+dev] || "item " + (+dev + 1);
         return String(f.desc || "").trim();
       }
+      // fotos de amostra (opcionais) dos tópicos de ensaio do capítulo 10 do documento padrão
+      const SD_AMOSTRA = [
+        ["am_acion", "Amostra do ensaio dos acionadores manuais", /^ENSAIO\W+ACIONADORES/],
+        ["am_det", "Amostra do ensaio dos detectores", /^ENSAIO\W+DETECTORES/],
+        ["am_aviso", "Amostra do ensaio dos avisadores", /^ENSAIO\W+AVISADORES/],
+        ["am_mod", "Amostra do ensaio dos módulos", /^ENSAIO\W+MODULOS/],
+        ["am_rep", "Amostra do ensaio do(s) repetidor(es)", /^ENSAIO\W+REPETIDOR/],
+        ["am_press", "Amostra do ensaio de integração à pressurização", /^ENSAIO\W+INTEGRACAO AO FLUXO DE PRESSURIZACAO/],
+      ];
       function sdSlotsTodos(I) {
         I = I || (S.sdB && S.sdB.info) || { slots: [], tem: {} };
         const l = [...(I.slots || [])];
@@ -7396,6 +7436,7 @@ label.sdcam { display: inline-block; }
         if (I.padrao) {
           if (I.tem.rep && !l.some((s) => s.k === "repet")) l.push({ k: "repet", tit: "Repetidores", auto: 1 });
           if (I.tem.press && !l.some((s) => s.k === "press")) l.push({ k: "press", tit: "Pressurização", auto: 1 });
+          SD_AMOSTRA.forEach(([k, tit]) => l.push({ k, tit, auto: 1, amostra: 1 }));
         }
         return l;
       }
@@ -8009,6 +8050,12 @@ label.sdcam { display: inline-block; }
             "Não conformidades",
             trazida + (tem("nc") || tem("nctx") ? sdNcBlocos(tem("nc")) : "") + (tem("inter") ? '<p style="margin-top:14px"><b>Nas interfaces</b></p>' + sdLista("inter", "Nenhuma não conformidade nas interfaces.") + (I.padrao ? sdIntBlocos() : "") : ""),
           );        if (["c4", "c6", "c7", "c12"].some((k) => I.tem[k] && e.chk[k].length)) P("chk", "Checklists", sdChk());
+        if (I.padrao)
+          P(
+            "amostra",
+            "Fotos de amostra dos ensaios (opcional)",
+            '<p class="sm">Opcional. A foto entra no fim do tópico do ensaio, no capítulo 10 do Word. Sem foto, o tópico fica só com o texto.</p>' + SD_AMOSTRA.map(([k]) => sdFotos(k)).join(""),
+          );
         const outras = I.slots.filter((s) => /^x\d+$/.test(s.k) && !pressX.includes(s));
         if (outras.length) P("outras", "Outras fotos", outras.map((s) => sdFotos(s.k)).join(""));
         return secs;
