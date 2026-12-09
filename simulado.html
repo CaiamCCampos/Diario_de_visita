@@ -5535,6 +5535,7 @@ label.sdcam { display: inline-block; }
                 else if (/^(DATA E HORA )?CIRCUITO\(S\) \/ SIRENE\(S\) IDENTIFICACAO/.test(cab)) poe("aviso");
                 else if (/^DATA (E HORA )?TIPO (PAINEL )?LACO \/ CIRCUITO/.test(cab)) poe("nc");
                 else if (/^DATA E HORA TIPO PAINEL/.test(cab)) poe("mod");
+                else if (/^DATA E HORA ACIONADOR/.test(cab)) poe("press");
                 else if (/^INTERFACE/.test(cab)) poe("inter");
                 else if (/^MODELO IDENTIFICACAO/.test(cab)) poe("rep");
                 else if (/^CONDICOES/.test(cab)) poe("c12");
@@ -5608,6 +5609,7 @@ label.sdcam { display: inline-block; }
             if (!info.mp && (m = t.match(/Refer[êe]ncia:\s*(MP\s?\d{3}\s?\d{3})/i))) info.mp = m[1].replace(/\s/g, "");
             if (!info.razao && (m = t.match(/^Raz[ãa]o Social:\s*(.+)$/i))) info.razao = m[1].trim();
             if (!info.nome && (m = t.match(/^Cliente:\s*(.+)$/i))) info.nome = m[1].trim();
+            if (!info.endereco && (m = t.match(/^Endere[çc]o:\s*(.+)$/i))) info.endereco = m[1].trim();
             if (!info.dataAnt && (m = t.match(/ensaio anterior[^.]*?(\d{2}\/\d{2}\/\d{4})/i))) info.dataAnt = m[1];
             if (!capaData && (m = t.match(/Data e hora:\s*(\d{2}\/\d{2}\/\d{4})/i))) capaData = m[1];
             if (!info.respCliente && /^De acordo com o descrito/i.test(t) && (m = t.match(/responsabilidade d[eoa] ([^.]+)\./i))) info.respCliente = m[1].trim();
@@ -5653,6 +5655,8 @@ label.sdcam { display: inline-block; }
             const r = dados(T.alim, 2);
             info.tem.alim = 1;
             info.rot.alim = r.map((x) => x[0] || "");
+            info.lab = info.lab || {};
+            info.lab.alim = r.map((x) => [0, 1, 2, 3].map((j) => x[j] || ""));
             info.val.alim = r.map((x) => [x[7] || "", x[8] || "", x[9] || ""]);
           }
           for (const k of ["lacos", "sirenes"])
@@ -5660,6 +5664,8 @@ label.sdcam { display: inline-block; }
               const r = dados(T[k], 2);
               info.tem[k] = 1;
               info.rot[k] = r.map((x) => x[1] || x[0] || "");
+              info.lab = info.lab || {};
+              info.lab[k] = r.map((x) => [x[0] || "", x[1] || ""]);
               info.val[k] = r.map((x) => [x[6] || "", x[7] || "", x[8] || "", x[9] || ""]);
             }
           if (T.c4) {
@@ -5685,6 +5691,7 @@ label.sdcam { display: inline-block; }
             info.val.c12 = r.map((x) => ["S", "N"][posMarca(x, [1, 2])] || "");
             info.marca.c12 = achaMarca(r, [1, 2]);
           }
+          if (T.press) info.tem.press = 1;
           for (const k of ["ac", "nc", "inter", "acion", "det", "aviso", "mod", "rep"])
             if (T[k]) {
               info.tem[k] = 1;
@@ -5935,6 +5942,122 @@ label.sdcam { display: inline-block; }
           return { info, bytes: await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }) };
         }
 
+        /* ---------- 1b) modelo padrão: leva do Word anterior a foto da fachada (capa) e a matriz de causa e efeito ---------- */
+        async function transplanta(baseBuf, oldBuf, JSZip) {
+          const zb = await JSZip.loadAsync(baseBuf),
+            zo = await JSZip.loadAsync(oldBuf);
+          const P = new DOMParser(),
+            X = new XMLSerializer();
+          const ld = async (z, n) => P.parseFromString((await z.file(n).async("string")).replace(/^\uFEFF/, ""), "application/xml");
+          const dB = await ld(zb, "word/document.xml"),
+            dO = await ld(zo, "word/document.xml"),
+            rB = await ld(zb, "word/_rels/document.xml.rels"),
+            rO = await ld(zo, "word/_rels/document.xml.rels");
+          const ANS = "http://schemas.openxmlformats.org/drawingml/2006/main",
+            WPNS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+            RNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+            MCNS = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+          const temImg = (c) => c.getElementsByTagNameNS(ANS, "blip").length > 0;
+          const topo = Array.from(els(dO, "body")[0].childNodes).filter((c) => c.nodeType === 1);
+          const iSum = topo.findIndex((c) => eh(c, "p") && /^\s*Sum[áa]rio\s*$/i.test(textoP(c)));
+          const capa = (iSum > 0 ? topo.slice(0, iSum) : []).filter((c) => eh(c, "p") && temImg(c));
+          const fach = capa.length ? [capa[capa.length - 1]] : [];
+          const mat = [];
+          let dentro = false;
+          for (const c of topo) {
+            if (eh(c, "p") && ehTitulo(estilo(c)) && textoP(c).trim()) {
+              if (dentro) break;
+              dentro = /AP[ÊE]NDICE\s*A\b/i.test(textoP(c));
+              continue;
+            }
+            if (dentro && (eh(c, "p") || eh(c, "tbl")) && temImg(c)) mat.push(c);
+          }
+          const alvo = {};
+          for (const q of els(dB, "p")) {
+            const m = textoP(q).trim().match(/^\[\[F:(fachada|matriz)\]\]$/);
+            if (m) alvo[m[1]] = q;
+          }
+          const rels = {};
+          Array.from(rO.documentElement.childNodes).forEach((r) => r.nodeType === 1 && (rels[r.getAttribute("Id")] = r.getAttribute("Target")));
+          const caminho = (tg) => {
+            const partes = (tg.startsWith("/") ? tg.slice(1) : "word/" + tg).split("/"),
+              ok = [];
+            for (const x of partes) x === ".." ? ok.pop() : x && x !== "." && ok.push(x);
+            return ok.join("/");
+          };
+          let n = 0;
+          const exts = new Set();
+          const leva = async (fonte, chave, maxCx) => {
+            const q = alvo[chave];
+            if (!q || !fonte.length) return false;
+            const runs = [];
+            for (const c of fonte) for (const r of els(c, "r")) if (temImg(r) && !runs.some((x) => x.contains(r) || r.contains(x))) runs.push(r);
+            if (!runs.length) return false;
+            Array.from(q.childNodes).forEach((c) => !eh(c, "pPr") && q.removeChild(c));
+            for (const r0 of runs) {
+              const r = dB.importNode(r0, true);
+              // versão nova da imagem (sem a alternativa antiga em VML)
+              for (const ac of Array.from(r.getElementsByTagNameNS(MCNS, "AlternateContent"))) {
+                const ch = Array.from(ac.childNodes).find((x) => x.localName === "Choice");
+                if (ch) Array.from(ch.childNodes).forEach((x) => ac.parentNode.insertBefore(x, ac));
+                ac.parentNode.removeChild(ac);
+              }
+              // imagem solta (âncora) vira imagem na linha do texto
+              for (const an of Array.from(r.getElementsByTagNameNS(WPNS, "anchor"))) {
+                const inl = dB.createElementNS(WPNS, "wp:inline");
+                ["distT", "distB", "distL", "distR"].forEach((a) => inl.setAttribute(a, "0"));
+                for (const tg of ["extent", "effectExtent", "docPr", "cNvGraphicFramePr"]) {
+                  const x = Array.from(an.childNodes).find((y) => y.localName === tg);
+                  if (x) inl.appendChild(x);
+                }
+                const g = an.getElementsByTagNameNS(ANS, "graphic")[0];
+                if (g) inl.appendChild(g);
+                an.parentNode.replaceChild(inl, an);
+              }
+              for (const dp of Array.from(r.getElementsByTagNameNS(WPNS, "docPr"))) dp.setAttribute("id", String(9000 + ++n));
+              for (const b of Array.from(r.getElementsByTagNameNS(ANS, "blip"))) {
+                const id = b.getAttributeNS(RNS, "embed"),
+                  tg = rels[id];
+                if (!tg) continue;
+                const arq = zo.file(caminho(tg));
+                if (!arq) continue;
+                const ext = (tg.split(".").pop() || "png").toLowerCase(),
+                  novo = `tx_${chave}_${n}_${Date.now() % 100000}.${ext}`,
+                  nid = "rIdTx" + n + chave;
+                exts.add(ext);
+                zb.file("word/media/" + novo, await arq.async("uint8array"));
+                const rel = rB.createElementNS(rB.documentElement.namespaceURI, "Relationship");
+                rel.setAttribute("Id", nid);
+                rel.setAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image");
+                rel.setAttribute("Target", "media/" + novo);
+                rB.documentElement.appendChild(rel);
+                b.setAttributeNS(RNS, "r:embed", nid);
+              }
+              // tamanho máximo (a matriz ocupa no máximo a largura útil da página)
+              const ex = r.getElementsByTagNameNS(WPNS, "extent")[0];
+              if (ex && maxCx && +ex.getAttribute("cx") > maxCx) {
+                const k = maxCx / +ex.getAttribute("cx");
+                const esc2 = (el) => {
+                  el.setAttribute("cx", String(Math.round(+el.getAttribute("cx") * k)));
+                  el.setAttribute("cy", String(Math.round(+el.getAttribute("cy") * k)));
+                };
+                esc2(ex);
+                Array.from(r.getElementsByTagNameNS(ANS, "ext")).forEach((e2) => e2.getAttribute("cx") && esc2(e2));
+              }
+              q.appendChild(r);
+            }
+            return true;
+          };
+          const ok = { fachada: await leva(fach, "fachada", 6120000), matriz: await leva(mat, "matriz", 5760000) };
+          let ct = await zb.file("[Content_Types].xml").async("string");
+          const MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", emf: "image/x-emf", wmf: "image/x-wmf", bmp: "image/bmp", tif: "image/tiff", tiff: "image/tiff" };
+          for (const e of exts) if (!new RegExp('Extension="' + e + '"', "i").test(ct)) ct = ct.replace("</Types>", `<Default Extension="${e}" ContentType="${MIME[e] || "image/" + e}"/></Types>`);
+          zb.file("[Content_Types].xml", ct);
+          zb.file("word/document.xml", XMLDECL + X.serializeToString(dB).replace(/^<\?xml[^>]*\?>\s*/, ""));
+          zb.file("word/_rels/document.xml.rels", XMLDECL + X.serializeToString(rB).replace(/^<\?xml[^>]*\?>\s*/, ""));
+          return { ok, bytes: await zb.generateAsync({ type: "uint8array", compression: "DEFLATE" }) };
+        }
+
         /* ---------- 2) GERAR o Word do ensaio a partir do modelo ---------- */
         async function gerar(tpl, d, JSZip) {
           const zip = await JSZip.loadAsync(tpl);
@@ -5966,6 +6089,17 @@ label.sdcam { display: inline-block; }
           const reMes = mB ? new RegExp("(" + MES[+mB[1] - 1] + ")(\\s*\\/\\s*|\\s+(?:de\\s+)?)" + mB[2], "i") : null; // "Agosto/2026", "AGOSTO 2026" ou "agosto de 2026"
           const respNovo = String(d.resp || "").trim(),
             respVelho = String(M.resp || "").trim();
+          // modelo padrão: campos entre colchetes recebem os dados do cliente e do simulado
+          const CL = d.cli || {};
+          const PH = d.padrao
+            ? [
+                ["[NOME DO CLIENTE]", CL.nome],
+                ["[ENDEREÇO]", CL.endereco],
+                ["[RAZÃO SOCIAL]", CL.razao],
+                ["[Nome do responsável]", respNovo],
+                ["[responsável pelo empreendimento]", String(d.respCliente || "").trim()],
+              ]
+            : [];
           for (const [n, x] of partes) {
             const rodape = /footer/.test(n);
             for (const p of els(x, "p")) {
@@ -5995,6 +6129,7 @@ label.sdcam { display: inline-block; }
               }
               if (d.ref) trocaP(p, /MP\s?\d{3}\s?\d{3}/, () => d.ref);
               if (respNovo && respVelho && respNovo !== respVelho) trocaP(p, new RegExp(rx(respVelho)), () => respNovo);
+              for (const [k, v] of PH) if (v && textoP(p).includes(k)) trocaP(p, new RegExp(rx(k)), () => v);
             }
           }
 
@@ -6006,6 +6141,20 @@ label.sdcam { display: inline-block; }
             ["sirenes", 2, 6],
           ]) {
             if (!T[k]) continue;
+            if (d.padrao) {
+              const lab = (d.lab && d.lab[k]) || [];
+              const nn = Math.max(lab.length, (ANT[k] || []).length, ((d.med || {})[k] || []).length, 1);
+              const rs = linhas(T[k]).slice(2);
+              if (rs.length) {
+                const mdl = rs[rs.length - 1];
+                for (let i = rs.length; i < nn; i++) {
+                  const c = mdl.cloneNode(true);
+                  limpaIds(c);
+                  mdl.parentNode.appendChild(c);
+                }
+              }
+              preencheFixa(docX, T[k], 2, lab, 0);
+            }
             if (ANT[k]) preencheFixa(docX, T[k], 2, ANT[k], cAnt);
             if (d.med && d.med[k]) preencheFixa(docX, T[k], 2, d.med[k], cAtu);
           }
@@ -6049,7 +6198,19 @@ label.sdcam { display: inline-block; }
             ncTiradaCap = false,
             ncCapTpl = null,
             ncCols = null;
-          if (T.nc && E.nc) {
+          if (T.nc && E.nc && d.padrao) {
+            const ordem = (E.nctx || []).map((it) => it[2]);
+            const pos = (r) => {
+              const i = ordem.indexOf(r[8]);
+              return i < 0 ? 1e9 : i;
+            };
+            E.nc = E.nc
+              .map((r, i) => [r, i])
+              .sort((a, b) => pos(a[0]) - pos(b[0]) || a[1] - b[1])
+              .map((x) => x[0].slice(0, 8));
+            const cols = colsDe(T.nc);
+            if (!colsPadrao(cols)) E.nc = E.nc.map((r) => paraTabela(r, cols));
+          } else if (T.nc && E.nc) {
             const ids = new Set((E.nctx || []).map((it) => it[2]).filter(Boolean));
             const soltas = [];
             for (const r of E.nc) {
@@ -6078,7 +6239,8 @@ label.sdcam { display: inline-block; }
             const cols = colsAv(T.aviso);
             if (!colsPadrao(cols)) E.aviso = E.aviso.map((r) => cols.map((c) => (c < 0 ? "" : c === 5 ? (r[5] ? `${D} – ${r[5]}h` : D) : r[c] || "")));
           }
-          for (const k of ["ac", "nc", "inter", "acion", "det", "aviso", "mod", "rep"]) {
+          if (d.padrao) E.press = (E.mod || []).filter((r) => /PRESSURIZ|PRESS\b|_PRESS/i.test(r.join(" ")));
+          for (const k of ["ac", "nc", "inter", "acion", "det", "aviso", "mod", "rep", ...(d.padrao ? ["press"] : [])]) {
             // todas as não conformidades estão em grupos: a tabela geral sai (com a legenda e o parágrafo que a apresentava)
             if (k === "nc" && ncTpl && !E.nc.length) continue;
             lista2(T[k], E[k]);
@@ -6162,10 +6324,13 @@ label.sdcam { display: inline-block; }
                 trPr = mk(docX, "trPr");
               trPr.appendChild(mk(docX, "cantSplit"));
               tr.appendChild(trPr);
-              for (const f of [itens[i], itens[i + 1]]) {
+              const daLinha = itens[i + 1] ? [itens[i], itens[i + 1]] : [itens[i]];
+              for (const f of daLinha) {
                 const tc = mk(docX, "tc"),
                   tcPr = mk(docX, "tcPr");
-                tcPr.appendChild(mk(docX, "tcW", { w: String(TW), type: "dxa" }));
+                // foto sozinha na linha: a célula ocupa as duas colunas e a foto fica centralizada
+                tcPr.appendChild(mk(docX, "tcW", { w: String(daLinha.length === 1 ? 2 * TW : TW), type: "dxa" }));
+                if (daLinha.length === 1) tcPr.appendChild(mk(docX, "gridSpan", { val: "2" }));
                 tcPr.appendChild(mk(docX, "vAlign", { val: "bottom" }));
                 tc.appendChild(tcPr);
                 if (f) {
@@ -6229,7 +6394,7 @@ label.sdcam { display: inline-block; }
             });
           // medições sem lugar de foto no Word anterior: as fotos novas entram logo abaixo da tabela da medição
           // (o mesmo para os pontuais sem foto no Word anterior: abaixo da tabela do apêndice de acionadores, detectores, avisadores, módulos)
-          for (const [k, tk] of [["alim", "alim"], ["lacos", "lacos"], ["sirenes", "sirenes"], ["acion", "acion"], ["det", "det"], ["aviso", "aviso"], ["modulos", "mod"]]) {
+          for (const [k, tk] of [["alim", "alim"], ["lacos", "lacos"], ["sirenes", "sirenes"], ["acion", "acion"], ["det", "det"], ["aviso", "aviso"], ["modulos", "mod"], ...(d.padrao ? [["press", "press"], ["repet", "rep"]] : [])]) {
             const tem = (rid[k] || []).length || (ridPar[k] || []).length || rid[`${k}__1`];
             if (!tem || !T[tk] || els(body, "p").some((q) => textoP(q) === `[[F:${k}]]`)) continue;
             let ref = T[tk];
@@ -6244,6 +6409,7 @@ label.sdcam { display: inline-block; }
             mp.appendChild(run(docX, `[[F:${k}]]`));
             const pp = modelo && filhos(modelo, "pPr")[0];
             const ppC = pp ? pp.cloneNode(true) : mk(docX, "pPr");
+            if (!pp && d.padrao) ppC.appendChild(mk(docX, "pStyle", { val: "Legenda" }));
             if (!pp) ppC.appendChild(mk(docX, "jc", { val: "center" }));
             cp.appendChild(ppC);
             cp.appendChild(run(docX, "Figura"));
@@ -6297,7 +6463,8 @@ label.sdcam { display: inline-block; }
             const antes = Array.from(ppr.childNodes).find((c) => ["rPr", "sectPr", "pPrChange"].some((t) => eh(c, t)));
             ppr.insertBefore(jc, antes || null);
             fs.forEach((f, i) => {
-              const [cx, cy] = tamanho(f.w, f.h);
+              const kk = Math.min((k === "matriz" ? 16 : 12) * CM / f.w, (k === "matriz" ? 22 : 9) * CM / f.h);
+              const [cx, cy] = k === "matriz" || k === "fachada" ? [Math.round(f.w * kk), Math.round(f.h * kk)] : tamanho(f.w, f.h);
               const r = mk(docX, "r"),
                 rp = mk(docX, "rPr");
               rp.appendChild(mk(docX, "noProof"));
@@ -6312,7 +6479,8 @@ label.sdcam { display: inline-block; }
               }
               p.appendChild(r);
             });
-            if (cap && eh(cap, "p")) {
+            // (fachada da capa e matriz de causa e efeito não têm legenda)
+            if (cap && eh(cap, "p") && k !== "fachada" && k !== "matriz") {
               Array.from(cap.childNodes).forEach((c) => {
                 if (!eh(c, "pPr")) cap.removeChild(c);
               });
@@ -6320,22 +6488,59 @@ label.sdcam { display: inline-block; }
             }
           }
           // apontamentos de não conformidade (texto + fotos de cada um)
+          const capPadrao = () => {
+            const q = mk(docX, "p"),
+              pp = mk(docX, "pPr");
+            pp.appendChild(mk(docX, "pStyle", { val: "Legenda" }));
+            pp.appendChild(mk(docX, "jc", { val: "center" }));
+            q.appendChild(pp);
+            q.appendChild(run(docX, "Figura"));
+            return q;
+          };
           for (const p of els(body, "p")) {
-            if (!/^\[\[NCTXT\]\]/.test(textoP(p))) continue;
+            const MKm = textoP(p).match(/^\[\[(NCTXT|INTTXT)\]\]/);
+            if (!MKm) continue;
+            const LST = MKm[1] === "NCTXT" ? E.nctx : E.intx,
+              SLOT = MKm[1] === "NCTXT" ? "nctx" : "intx";
             const rsP = filhos(p, "r"),
               rpT = rsP[0] && filhos(rsP[0], "rPr")[0],
               rpB = rsP[1] && filhos(rsP[1], "rPr")[0],
               ppr = filhos(p, "pPr")[0];
-            const capM = els(body, "p").find((q) => q.getAttribute("data-leg") != null || (/^\s*Figura/i.test(textoP(q)) && !q.getElementsByTagNameNS(WNS, "drawing").length));
+            const capM =
+              els(body, "p").find((q) => q.getAttribute("data-leg") != null || (/^\s*Figura/i.test(textoP(q)) && !q.getElementsByTagNameNS(WNS, "drawing").length)) || (d.padrao ? capPadrao() : null);
             const novoP = () => {
               const q = mk(docX, "p");
               if (ppr) q.appendChild(ppr.cloneNode(true));
               return q;
             };
-            (E.nctx || []).forEach((it, i) => {
+            (LST || []).forEach((it, i) => {
               const tit = String(it[0] || "").trim(),
                 linhasTx = String(it[1] || "").split("\n").map((x) => x.trim()).filter(Boolean);
               if (!tit && !linhasTx.length) return;
+              if (d.padrao) {
+                // padrão: título do grupo em negrito; embaixo a observação; depois as fotos (opcionais)
+                const pars = [];
+                if (tit) {
+                  const q = novoP();
+                  q.appendChild(run(docX, tit, rpT ? rpT.cloneNode(true) : null));
+                  p.parentNode.insertBefore(q, p);
+                  pars.push(q);
+                }
+                linhasTx.forEach((l, j) => {
+                  const q2 = novoP();
+                  q2.appendChild(run(docX, (j ? "" : "Observação: ") + l, rpB ? rpB.cloneNode(true) : null));
+                  p.parentNode.insertBefore(q2, p);
+                  pars.push(q2);
+                });
+                pars.forEach((x, j) => {
+                  poePPr(x, "pageBreakBefore", null);
+                  poePPr(x, "keepNext", null);
+                  poePPr(x, "spacing", { before: j ? "0" : "160", after: "60" });
+                });
+                const fsP = (ridPar[SLOT] || []).filter((f) => String(f.dev) === String(i));
+                if (fsP.length && capM) p.parentNode.insertBefore(tabelaFotos(fsP, capM), p);
+                return;
+              }
               const q = novoP();
               if (tit) q.appendChild(run(docX, tit + (linhasTx.length ? " - " : ""), rpT ? rpT.cloneNode(true) : null));
               if (linhasTx.length) q.appendChild(run(docX, linhasTx[0], rpB ? rpB.cloneNode(true) : null));
@@ -6372,6 +6577,33 @@ label.sdcam { display: inline-block; }
               if (fs.length && capM) p.parentNode.insertBefore(tabelaFotos(fs, capM), p);
             });
             p.parentNode.removeChild(p);
+          }
+          if (d.padrao) {
+            const nivel = (q) => +((estilo(q).match(/\d$/) || [9])[0]);
+            const corta = (re) => {
+              for (const q of els(body, "p")) {
+                if (!q.parentNode || !ehTitulo(estilo(q)) || !re.test(norm(textoP(q)))) continue;
+                const nv = nivel(q);
+                let c = q.nextElementSibling;
+                q.parentNode.removeChild(q);
+                while (c) {
+                  if (eh(c, "p") && ehTitulo(estilo(c)) && textoP(c).trim() && nivel(c) <= nv) break;
+                  if (c.getElementsByTagNameNS(WNS, "sectPr").length) break;
+                  const nx = c.nextElementSibling;
+                  c.parentNode.removeChild(c);
+                  c = nx;
+                }
+              }
+            };
+            const semFoto = (k) => !(rid[k] || []).length && !(ridPar[k] || []).length;
+            if (!(E.rep || []).length && semFoto("repet")) {
+              corta(/^ENSAIO\W+REPETIDOR/);
+              corta(/APENDICE G\W.*REPETIDOR/);
+            }
+            if (!(E.press || []).length && semFoto("press")) {
+              corta(/^ENSAIO\W+INTEGRACAO AO FLUXO DE PRESSURIZACAO/);
+              corta(/APENDICE H\W.*PRESSURIZACAO/);
+            }
           }
           // assinaturas (imagem) acima das linhas "______" do fim do documento; um bloco por executante
           if (d.assin && d.assin.length) {
@@ -6563,7 +6795,7 @@ label.sdcam { display: inline-block; }
           }
           return out;
         }
-        return { ler, gerar, datas, classifica };
+        return { ler, gerar, datas, classifica, transplanta };
       })();
 
       /* ==================================================================
@@ -6661,8 +6893,14 @@ label.sdcam { display: inline-block; }
           e.med[k] = e.med[k] || [];
           e.ant[k] = e.ant[k] || [];
         }
-        for (const k of ["acion", "det", "aviso", "mod", "rep", "ac", "nc", "inter", "nctx"]) e.ev[k] = e.ev[k] || [];
+        for (const k of ["acion", "det", "aviso", "mod", "rep", "ac", "nc", "inter", "nctx", "intx"]) e.ev[k] = e.ev[k] || [];
         e.ev.nctx.forEach((it) => it && !it[2] && (it[2] = uid()));
+        e.ev.intx.forEach((it) => it && !it[2] && (it[2] = uid()));
+        if (e.padrao) {
+          e.lab = e.lab || {};
+          e.cli = e.cli || {};
+          for (const k of ["alim", "lacos", "sirenes"]) e.lab[k] = e.lab[k] || [];
+        }
         for (const k of ["c4", "c6", "c7", "c12"]) e.chk[k] = e.chk[k] || [];
         return e;
       }
@@ -6840,7 +7078,7 @@ label.sdcam { display: inline-block; }
         const fotos = {},
           legendas = {},
           pares = {};
-        for (const s of [...sdSlotsTodos(I), ...(sdTemNctx(I) ? [{ k: "nctx", tit: "" }] : [])]) {
+        for (const s of [...sdSlotsTodos(I), ...(sdTemNctx(I) ? [{ k: "nctx", tit: "" }] : []), ...(I.padrao ? [{ k: "intx", tit: "" }] : [])]) {
           const l0 = (e.fotos[s.k] || []).filter((f) => bytesDe[f.id]);
           // fotos ligadas a um dispositivo pontual: saem 2 por linha, cada uma com a legenda do dispositivo
           const devs = sdDevs(e, s.k),
@@ -6864,7 +7102,14 @@ label.sdcam { display: inline-block; }
             return (m ? (m === "corrente" ? "Corrente" : "Tensão") + " – " : "") + d.nome;
           };
           if (lig.length)
-            pares[s.k] = lig.map((f) => ({ bytes: bytesDe[f.id], w: f.w, h: f.h, dev: f.dev, leg: `${nomeLeg(f)}, ${D}${f.hora ? " – " + f.hora + "h" : ""}` }));
+            pares[s.k] = lig.map((f) => ({
+              bytes: bytesDe[f.id],
+              w: f.w,
+              h: f.h,
+              dev: f.dev,
+              // documento padrão: legenda enxuta "TAG, data, hora"
+              leg: I.padrao ? `${sdTagFoto(e, s.k, f)}, ${D}${f.hora ? ", " + f.hora + "h" : ""}` : `${nomeLeg(f)}, ${D}${f.hora ? " – " + f.hora + "h" : ""}`,
+            }));
           const l = l0.filter((f) => !ligada(f));
           const desc0 = String(e.leg[s.k] || s.tit || "").trim();
           // fotos separadas por medição (tensão / corrente): cada grupo vira uma figura com a sua legenda
@@ -6880,7 +7125,9 @@ label.sdcam { display: inline-block; }
             fotos[k] = g.map((f) => ({ bytes: bytesDe[f.id], w: f.w, h: f.h }));
             const horas = [...new Set(g.map((f) => f.hora).filter(Boolean))].map((x) => x + "h");
             const desc = misto || ordem[0] === "corrente" ? sdLegMed(desc0, ordem[gi]) : desc0;
-            legendas[k] = desc + (!desc ? "" : /[.:]$/.test(desc) ? " " : ", ") + D + (horas.length ? " – " + horas.join(" e ") : "");
+            legendas[k] = I.padrao
+              ? desc + (desc ? ", " : "") + D + (horas.length ? ", " + horas.join(" e ") : "")
+              : desc + (!desc ? "" : /[.:]$/.test(desc) ? " " : ", ") + D + (horas.length ? " – " + horas.join(" e ") : "");
           });
         }
         return {
@@ -6901,6 +7148,9 @@ label.sdcam { display: inline-block; }
           legendas,
           pares,
           alias: (b && b.alias) || {},
+          padrao: !!I.padrao,
+          lab: e.lab || null,
+          cli: e.cli || {},
           assin: (S.assin || []).filter((a) => a.img).map((a) => ({ nome: a.nome, w: a.w, h: a.h, bytes: deB64(String(a.img).split(",")[1] || "") })),
         };
       }
@@ -6967,11 +7217,11 @@ label.sdcam { display: inline-block; }
       };
       const SD_FOTO = { alim: "centrais", lacos: "laços", sirenes: "laço das sirenes", acion: "acionadores", det: "detectores", aviso: "avisadores", modulos: "módulos", catracas: "catracas", elev: "elevadores", repet: "repetidora", press: "pressurização" };
       // fotos ligadas a um dispositivo pontual: lugar da foto -> lista de eventos de onde vem o dispositivo
-      const SD_FOTO_EV = { acion: "acion", det: "det", aviso: "aviso", catracas: "mod", elev: "mod", modulos: "mod", repet: "rep", nctx: "nctx" };
-      const SD_DEV_TIT = { acion: "Acionador manual", det: "Detector", aviso: "Avisador", catracas: "Catraca", elev: "Elevador", modulos: "Módulo", repet: "Repetidora", nctx: "Não conformidade" };
+      const SD_FOTO_EV = { acion: "acion", det: "det", aviso: "aviso", catracas: "mod", elev: "mod", modulos: "mod", repet: "rep", nctx: "nctx", intx: "intx" };
+      const SD_DEV_TIT = { acion: "Acionador manual", det: "Detector", aviso: "Avisador", catracas: "Catraca", elev: "Elevador", modulos: "Módulo", repet: "Repetidora", nctx: "Não conformidade", intx: "Interface" };
       function sdDevNome(evk, r) {
         if (!r) return "";
-        if (evk === "nctx") return (String(r[0] || "").trim() || String(r[1] || "").split("\n")[0].trim()).slice(0, 90).replace(/[.;,\s]+$/, "");
+        if (evk === "nctx" || evk === "intx") return (String(r[0] || "").trim() || String(r[1] || "").split("\n")[0].trim()).slice(0, 90).replace(/[.;,\s]+$/, "");
         if (evk === "aviso") return [String(r[1] || "").trim(), String(r[4] || "").trim()].filter(Boolean).join(" – ") || String(r[0] || "").trim();
         const tag = String((evk === "rep" ? r[1] : r[5]) || "").trim(),
           loc = String((evk === "rep" ? r[4] : r[6]) || "").trim(),
@@ -6982,16 +7232,16 @@ label.sdcam { display: inline-block; }
       // lista de "dispositivos" de um lugar de foto: pontuais (eventos) ou linhas de medição; null = lugar sem dispositivos
       function sdDevs(e, k) {
         const evk = SD_FOTO_EV[k];
-        if (evk) return (e.ev[evk] || []).map((r) => ({ nome: sdDevNome(evk, r), pre: evk !== "rep" && evk !== "nctx" && evk !== "aviso" ? r[0] || "" : "" }));
+        if (evk) return (e.ev[evk] || []).map((r) => ({ nome: sdDevNome(evk, r), pre: evk !== "rep" && evk !== "nctx" && evk !== "intx" && evk !== "aviso" ? r[0] || "" : "" }));
         if (["alim", "lacos", "sirenes"].includes(k)) {
-          const rot = (S.sdB && S.sdB.info.rot[k]) || [];
+          const rot = sdRot(e, k);
           return (e.med[k] || []).map((_, i) => ({ nome: rot[i] || "Linha " + (i + 1), pre: "" }));
         }
         return null;
       }
       // em que lugar de foto cai a foto tirada a partir de uma linha de eventos
       function sdSlotDoEv(evk, r, i) {
-        const tem = (x) => S.sdB && (sdSlotsTodos(S.sdB.info).some((y) => y.k === x) || (x === "nctx" && sdTemNctx(S.sdB.info)));
+        const tem = (x) => S.sdB && (sdSlotsTodos(S.sdB.info).some((y) => y.k === x) || (x === "nctx" && sdTemNctx(S.sdB.info)) || (x === "intx" && S.sdB.info.padrao));
         const op = Object.keys(SD_FOTO_EV).filter((x) => SD_FOTO_EV[x] === evk && tem(x));
         if (op.length < 2) return op[0] || "";
         // a linha já tem foto num dos lugares: continua nele (não "some" foto já tirada)
@@ -7074,6 +7324,7 @@ label.sdcam { display: inline-block; }
         const junta = (...a) => a.filter(Boolean).join(" · ");
         const R = (c, t) => [c || (/sem foto/.test(t) ? "warn" : ""), t];
         if (k === "cab") return ["", bd(e.data)];
+        if (k === "docp") return [e.ant.data ? "" : "warn", e.ant.data ? "anterior " + bd(e.ant.data) : "sem data do anterior"];
         if (k === "alim" || k === "lacos" || k === "sirenes") {
           const rs = e.med[k].filter((r) => !sdTraco(r)),
             ok = rs.filter((r) => String(r[k === "alim" ? 1 : 2] || "").trim()).length;
@@ -7083,7 +7334,7 @@ label.sdcam { display: inline-block; }
         if (k === "rep") return R("", junta(String(e.ev.rep.length), ft("repet")));
         if (k === "press") return R(nf("press") ? "ok" : "", ft("press") || "sem foto");
         if (k === "nc") {
-          const n = e.ev.nc.length + e.ev.inter.length + (e.ev.nctx || []).length;
+          const n = e.ev.nc.length + e.ev.inter.length + (e.ev.nctx || []).length + (e.ev.intx || []).length;
           return [n ? "red" : "", String(n)];
         }
         if (k === "outras") return R("", ft(...Object.keys(e.fotos).filter((x) => /^x\d+$/.test(x))) || "sem foto");
@@ -7112,6 +7363,25 @@ label.sdcam { display: inline-block; }
       const SD_NC_GRUPOS = ["Acionadores manuais", "Detectores de fumaça", "Sirenes / avisadores", "Módulos"];
       const SD_PONTK = [["acion", "acion"], ["det", "det"], ["aviso", "aviso"], ["modulos", "mod"]];
       const SD_PONT_LEG = { acion: "Acionadores manuais", det: "Detectores", aviso: "Avisadores", modulos: "Módulos" };
+      // nome de cada linha de medição: do documento lido ou digitado no simulado (documento padrão)
+      function sdRot(e, k) {
+        if (e && e.lab) return (e.lab[k] || []).map((r) => String((k === "alim" ? r[0] : r[1] || r[0]) || "").trim());
+        return (S.sdB && S.sdB.info.rot[k]) || [];
+      }
+      // TAG de um dispositivo para a legenda da foto (padrão: "TAG, data, hora")
+      function sdTagFoto(e, k, f) {
+        const evk = SD_FOTO_EV[k],
+          dev = f.dev;
+        if (evk === "nctx" || evk === "intx") return String(f.desc || "").trim() || sdDevNome(evk, (e.ev[evk] || [])[+dev]);
+        if (evk) {
+          const r = (e.ev[evk] || [])[+dev];
+          if (!r) return String(f.desc || "").trim();
+          const t = ["acion", "det", "mod"].includes(evk) ? r[5] : evk === "aviso" || evk === "rep" ? r[1] : "";
+          return String(t || "").trim() || sdDevNome(evk, r);
+        }
+        if (SD_MEDK.includes(k)) return sdRot(e, k)[+dev] || "item " + (+dev + 1);
+        return String(f.desc || "").trim();
+      }
       function sdSlotsTodos(I) {
         I = I || (S.sdB && S.sdB.info) || { slots: [], tem: {} };
         const l = [...(I.slots || [])];
@@ -7123,6 +7393,10 @@ label.sdcam { display: inline-block; }
         SD_PONTK.forEach(([k, tb]) => {
           if (I.tem && I.tem[tb] && !l.some((s) => SD_FOTO_EV[s.k] === tb)) l.push({ k, tit: SD_PONT_LEG[k], auto: 1 });
         });
+        if (I.padrao) {
+          if (I.tem.rep && !l.some((s) => s.k === "repet")) l.push({ k: "repet", tit: "Repetidores", auto: 1 });
+          if (I.tem.press && !l.some((s) => s.k === "press")) l.push({ k: "press", tit: "Pressurização", auto: 1 });
+        }
         return l;
       }
       const sdBuscaBox = (k, n) =>
@@ -7131,9 +7405,10 @@ label.sdcam { display: inline-block; }
           : "";
       function sdMedRows(k) {
         const e = S.sd,
-          rot = (S.sdB && S.sdB.info.rot[k]) || [],
+          rot = sdRot(e, k),
           q = String((S.sdBusca || {})[k] || "").trim().toLowerCase(),
           so = !!(S.sdSoPend || {})[k];
+        if (e.lab) return sdMedRowsPadrao(k);
         const html = e.med[k]
           .map((r, i) => {
             const a = e.ant[k][i] || [],
@@ -7150,6 +7425,32 @@ label.sdcam { display: inline-block; }
           })
           .join("");
         return html || '<p class="sm">Nada para mostrar com este filtro.</p>';
+      }
+      // documento padrão: cada linha tem o nome do dispositivo/circuito e os valores do ensaio anterior editáveis
+      function sdMedRowsPadrao(k) {
+        const e = S.sd,
+          ed = sdEditavel(),
+          al = k === "alim";
+        const LB = al
+          ? [[0, "Dispositivo", 2], [1, "Modelo", 2], [2, "Data de substituição", 1], [3, "Linha estável?", 1]]
+          : [[0, "Circuito / laço", 2], [1, "Identificação", 4]];
+        const AN = al
+          ? [[0, "Estado", 2, "dlSdEst"], [1, "Tensão (V)", 2, "dec"], [2, "Corrente (A)", 2, "dec"]]
+          : [[0, "Estado", 1, "dlSdEst"], [1, "Supervisão", 2, "dlSdSup"], [2, "Tensão (V)", 1, "dec"], [3, "Corrente (A)", 2, "dec"]];
+        const html = (e.lab[k] || [])
+          .map((_, i) => {
+            const nome = sdRot(e, k)[i] || "Linha " + (i + 1);
+            return `<div class="eq sdl"><div class="t"><b>${esc(nome)}</b></div>
+    <div class="sdg">${LB.map(([j, l, w]) => sdIn(`sd.lab.${k}.${i}.${j}`, l, w)).join("")}</div>
+    <p class="sm" style="margin:6px 0 2px">Ensaio anterior</p><div class="sdg">${AN.map(([j, l, w, tp]) => sdIn(`sd.ant.${k}.${i}.${j}`, l, w, tp)).join("")}</div>
+    <p class="sm" style="margin:6px 0 2px">Ensaio atual</p><div class="sdg">${
+              al
+                ? sdIn(`sd.med.${k}.${i}.1`, "Tensão (V)", 2, "dec", "V") + sdIn(`sd.med.${k}.${i}.2`, "Corrente (A)", 2, "dec", "A") + sdIn(`sd.med.${k}.${i}.0`, "Estado", 2, "dlSdEst")
+                : sdIn(`sd.med.${k}.${i}.2`, "Tensão", "q", "dec", "V") + sdIn(`sd.med.${k}.${i}.3`, "Corrente", "q", "dec", "A") + sdIn(`sd.med.${k}.${i}.0`, "Estado", 1, "dlSdEst") + sdIn(`sd.med.${k}.${i}.1`, "Supervisão", 2, "dlSdSup")
+            }</div>${sdDevFotosSlot(k, i)}${ed ? `<button class="b o s" data-a="sdMedRm" data-k="${k}" data-i="${i}">remover linha</button>` : ""}</div>`;
+          })
+          .join("");
+        return (html || '<p class="sm">Nenhuma linha. Adicione cada fonte/bateria, laço ou circuito medido.</p>') + (ed ? `<button class="b o s" data-a="sdMedAdd" data-k="${k}">+ linha</button>` : "");
       }
       function sdMed(k) {
         return sdBuscaBox(k, S.sd.med[k].length) + `<div id="sdl_${k}">${sdMedRows(k)}</div>`;
@@ -7173,7 +7474,7 @@ label.sdcam { display: inline-block; }
         return sk ? sdDevFotosSlot(sk, i) : "";
       }
       function sdDevFotosSlot(sk, i) {
-        if (!S.sdB || !(sdSlotsTodos(S.sdB.info).some((y) => y.k === sk) || (sk === "nctx" && sdTemNctx(S.sdB.info)))) return "";
+        if (!S.sdB || !(sdSlotsTodos(S.sdB.info).some((y) => y.k === sk) || (sk === "nctx" && sdTemNctx(S.sdB.info)) || (sk === "intx" && S.sdB.info.padrao))) return "";
         const todas = S.sd.fotos[sk] || [],
           fs = todas.filter((f) => String(f.dev ?? "") === String(i));
         // cada foto com o botão × para apagar (só esta foto)
@@ -7195,7 +7496,7 @@ label.sdcam { display: inline-block; }
           `<div class="eq sdl"><div class="sdg">${sdCols("nc").map(([j, t, w, tp]) => sdIn(`sd.ev.nc.${i}.${j}`, t, w, tp)).join("")}${selG(i)}</div>${ed ? `<button class="b o s" data-a="sdRm" data-k="nc" data-i="${i}">remover</button>` : ""}</div>`;
         const blocos = G.map((it, gi) => {
           const meus = comTabela ? e.ev.nc.map((r, i) => [r, i]).filter(([r]) => r[8] === it[2]) : [];
-          return `<div class="eq sdgrupo"><div class="sdg">${sdIn(`sd.ev.nctx.${gi}.0`, "Título do grupo (sai em negrito)", 6)}${sdIn(`sd.ev.nctx.${gi}.1`, "Descrição", 6, "area")}</div>${
+          return `<div class="eq sdgrupo"><div class="sdg">${sdIn(`sd.ev.nctx.${gi}.0`, "Título do grupo (sai em negrito)", 6)}${sdIn(`sd.ev.nctx.${gi}.1`, S.sdB && S.sdB.info.padrao ? "Observação" : "Descrição", 6, "area")}</div>${
             comTabela
               ? `<p class="sm" style="margin:8px 0 4px"><b>Dispositivos deste grupo</b> (saem na tabela do grupo)</p>${meus.map(([r, i]) => linha(r, i)).join("") || '<p class="sm">Nenhum dispositivo — o grupo sai só com o texto e as fotos.</p>'}${ed ? `<button class="b o s" data-a="sdAdd" data-k="nc" data-g="${esc(it[2])}">+ dispositivo neste grupo</button>` : ""}`
               : ""
@@ -7203,12 +7504,33 @@ label.sdcam { display: inline-block; }
         });
         const soltas = comTabela ? e.ev.nc.map((r, i) => [r, i]).filter(([r]) => !r[8] || !ids.has(r[8])) : [];
         return (
-          '<p><b>No SDAI</b></p><p class="sm">Cada grupo sai no Word assim: título em negrito e a descrição, a tabela com os dispositivos do grupo e, logo abaixo, as fotos.</p>' +
+          (S.sdB && S.sdB.info.padrao
+            ? '<p><b>No SDAI</b></p><p class="sm">No Word: uma tabela geral com todos os dispositivos (em sequência por grupo) e, abaixo dela, cada grupo com o título em negrito, a observação e as fotos (opcionais).</p>'
+            : '<p><b>No SDAI</b></p><p class="sm">Cada grupo sai no Word assim: título em negrito e a descrição, a tabela com os dispositivos do grupo e, logo abaixo, as fotos.</p>') +
           (blocos.join("") || '<p class="sm">Nenhum grupo ainda.</p>') +
           (ed ? `<div class="sdgadd">${SD_NC_GRUPOS.map((t) => `<button class="b o s" data-a="sdNcG" data-t="${esc(t)}">+ ${esc(t)}</button>`).join("")}<button class="b o s" data-a="sdNcG" data-t="">+ outro grupo</button></div>` : "") +
           (comTabela && (soltas.length || !G.length)
             ? `<p style="margin-top:14px"><b>Sem grupo</b> <span class="sm">(saem na tabela geral, antes dos grupos)</span></p>${soltas.map(([r, i]) => linha(r, i)).join("") || '<p class="sm">Nenhuma.</p>'}${ed ? '<button class="b o s" data-a="sdAdd" data-k="nc">+ dispositivo sem grupo</button>' : ""}`
             : "")
+        );
+      }
+      const SD_INT_GRUPOS = ["Elevadores", "Controle de acesso / catracas", "Portas corta-fogo", "Pressurização", "Central de monitoramento"];
+      function sdIntBlocos() {
+        const e = S.sd,
+          ed = sdEditavel();
+        e.ev.intx = e.ev.intx || [];
+        const G = e.ev.intx;
+        G.forEach((it) => !it[2] && (it[2] = uid()));
+        const blocos = G.map(
+          (it, gi) =>
+            `<div class="eq sdgrupo"><div class="sdg">${sdIn(`sd.ev.intx.${gi}.0`, "Interface (título do grupo, sai em negrito)", 6)}${sdIn(`sd.ev.intx.${gi}.1`, "Observação", 6, "area")}</div><p class="sm" style="margin:10px 0 4px"><b>Fotos</b> (opcionais, saem logo abaixo da observação)</p>${sdDevFotosSlot("intx", gi)}${
+              ed ? `<button class="b o s" data-a="sdRm" data-k="intx" data-i="${gi}" style="margin-top:6px">remover grupo</button>` : ""
+            }</div>`,
+        );
+        return (
+          '<p style="margin-top:14px"><b>Observações por interface</b></p><p class="sm">Saem abaixo da tabela das interfaces: título em negrito, a observação e, se quiser, as fotos.</p>' +
+          (blocos.join("") || '<p class="sm">Nenhum grupo ainda.</p>') +
+          (ed ? `<div class="sdgadd">${SD_INT_GRUPOS.map((t) => `<button class="b o s" data-a="sdIntG" data-t="${esc(t)}">+ ${esc(t)}</button>`).join("")}<button class="b o s" data-a="sdIntG" data-t="">+ outra interface</button></div>` : "")
         );
       }
       function sdLista(k, vazio) {
@@ -7298,7 +7620,7 @@ label.sdcam { display: inline-block; }
         ["sac", "Locais sem acesso"],
         ["snc", "Não conformidades"],
       ];
-      const abrePadrao = () => ["cab", "chk", "press", "ac", "nc"].forEach((k) => (S.ab["sd:" + k] = true));
+      const abrePadrao = () => ["cab", "docp", "chk", "press", "ac", "nc"].forEach((k) => (S.ab["sd:" + k] = true));
       async function simBoot() {
         S.sdErro = "";
         S.sd = null;
@@ -7355,34 +7677,125 @@ label.sdcam { display: inline-block; }
           render();
         }
       }
-      // lê o Word anexado no diário, guarda o modelo limpo (fotos antigas viram marcadores) e as informações lidas
-      async function simPrepara(c, bdoc) {
-        S.sdOcup = "Lendo o documento anterior e atualizando as datas…";
-        render();
+      /* ---- documento padrão (modelos/simulado_base.docx): todo simulado novo é gerado em cima dele ----
+         Do Word anterior vêm só os dados (datas, medições, listas, não conformidades, nomes) e as imagens fixas
+         (foto da fachada e matriz de causa e efeito). Sem Word anterior, começa do zero. */
+      let sdBasePadrao = null;
+      async function sdModeloPadrao() {
+        if (!sdBasePadrao) {
+          const r = await fetch("modelos/simulado_base.docx", { cache: "no-cache" });
+          if (!r.ok) throw new Error("não encontrei o documento padrão do simulado (modelos/simulado_base.docx).");
+          sdBasePadrao = new Uint8Array(await r.arrayBuffer());
+        }
+        return sdBasePadrao;
+      }
+      const sdBuf = (u8) => u8.slice().buffer;
+      // checklist do modelo padrão: os valores do Word anterior entram pela pergunta (o texto), não pela posição
+      const sdNorm = (t) =>
+        String(t || "")
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .toUpperCase()
+          .replace(/\s+/g, " ")
+          .trim();
+      function sdPorRotulo(ib, io) {
+        for (const k of ["c4", "c6", "c7", "c12"]) {
+          const rT = (ib.rot || {})[k] || [],
+            rO = ((io && io.rot) || {})[k] || [],
+            vO = ((io && io.val) || {})[k] || [];
+          const vazio = k === "c6" || k === "c7" ? ["", "", ""] : "";
+          ib.val[k] = rT.map((t) => {
+            const j = rO.findIndex((o) => sdNorm(o) === sdNorm(t));
+            return j >= 0 && vO[j] != null ? vO[j] : clone(vazio);
+          });
+        }
+      }
+      async function sdMontaPadrao(velho, infoVelho) {
         await lib("jszip");
-        const ps = await Promise.all(Array.from({ length: bdoc.partes || 0 }, (_, i) => DB.get(SDGRANDE, `b_${c.id}_${bdoc.ver}_${i}`)));
-        if (!ps.length || ps.some((p) => !p || !p.b64)) throw new Error("o documento anexado não foi encontrado. Anexe o Word de novo no diário.");
-        const orig = deB64(ps.map((p) => p.b64).join(""));
-        const { info, bytes } = await SDAI.ler(orig.buffer, JSZip);
-        if (!info.dataAtual || (Object.keys(info.tem).length < 3 && !info.slots.length))
-          throw new Error("Não reconheci este documento. Por enquanto o sistema lê o relatório trimestral padrão do SDAI (modelo Union).");
+        const base = await sdModeloPadrao();
+        let tpl = base,
+          doc = null,
+          fixas = {};
+        if (velho) {
+          doc = (await SDAI.ler(sdBuf(velho), JSZip)).info;
+          if (infoVelho) {
+            // documento já guardado (lido antes): as listas e textos lidos naquela vez valem mais que a releitura
+            doc.val = { ...doc.val, ...(infoVelho.val || {}) };
+            ["dataAtual", "dataAnt", "horaIni", "horaFim", "exec", "resp", "respCliente", "mp", "nome", "razao", "avisoHoraLinha"].forEach((k) => infoVelho[k] != null && infoVelho[k] !== "" && (doc[k] = infoVelho[k]));
+          }
+          doc.val.nctx = (doc.val.nctx || []).filter((it) => !/\[\[/.test((it || []).join(" ")));
+          const t = await SDAI.transplanta(sdBuf(base), sdBuf(velho), JSZip);
+          tpl = t.bytes;
+          fixas = t.ok;
+        }
+        const { info, bytes } = await SDAI.ler(sdBuf(tpl), JSZip);
+        info.padrao = 1;
+        info.val = {};
+        for (const [k, tit] of [
+          ["fachada", "Foto da fachada (capa)"],
+          ["matriz", "Matriz de causa e efeito (Apêndice A)"],
+        ])
+          if (!fixas[k]) info.slots.push({ k, tit, fixa: 1 });
+        if (doc) {
+          info.doc = { dataAtual: doc.dataAtual, dataAnt: doc.dataAnt, horaIni: doc.horaIni, horaFim: doc.horaFim, exec: doc.exec, resp: doc.resp, respCliente: doc.respCliente, mp: doc.mp, nome: doc.nome, razao: doc.razao, endereco: doc.endereco || "" };
+          info.val = clone(doc.val || {});
+          info.lab = clone(doc.lab || {});
+          info.temCli = doc.tem;
+          info.rotDoc = doc.rot || {};
+          info.marca = { ...(info.marca || {}), ...(doc.marca || {}) };
+          if (doc.avisoHoraLinha) info.avisoHoraLinha = doc.avisoHoraLinha;
+        } else {
+          info.doc = {};
+          info.lab = {};
+        }
+        info.mp = (doc && doc.mp) || "";
+        sdPorRotulo(info, doc);
+        return { info, bytes };
+      }
+      // guarda o modelo do cliente (em partes) e as informações lidas
+      async function sdGuardaBase(c, bdoc, info, bytes, extra) {
         const b64 = paraB64(bytes),
           N = Math.ceil(b64.length / SD_PARTE);
-        if (N > 24) throw new Error("Este documento ficou grande demais para guardar (mais de 16 MB só de imagens fixas e fontes). Diminua as imagens fixas no Word e anexe de novo.");
+        if (N > 24) throw new Error("Este documento ficou grande demais para guardar (mais de 16 MB só de imagens fixas). Diminua as imagens no Word e anexe de novo.");
         const ver = uid();
         for (let i = 0; i < N; i++)
           await DB.set(SDGRANDE, `b_${c.id}_${ver}_${i}`, { id: `b_${c.id}_${ver}_${i}`, tipo: "base", clienteId: c.id, equipeId: c.equipeId || "", parte: i, b64: b64.slice(i * SD_PARTE, (i + 1) * SD_PARTE), criadoEm: Date.now() });
-        const doc = { ...bdoc, ver, partes: N, tam: bytes.length, pendente: false, mpDoc: info.mp || "", info: JSON.stringify(info) };
+        const { info: _i, alias: _a, ...bd0 } = bdoc || {};
+        const doc = { id: c.id, clienteId: c.id, equipeId: c.equipeId || "", ...bd0, ...(extra || {}), ver, partes: N, tam: bytes.length, pendente: false, mpDoc: info.mp || "", info: JSON.stringify(info) };
         await DB.set("sdaiBases", c.id, doc);
-        for (let i = 0; i < (bdoc.partes || 0); i++) DB.del(SDGRANDE, `b_${c.id}_${bdoc.ver}_${i}`).catch(console.error);
+        if (bdoc && bdoc.ver && bdoc.ver !== ver) for (let i = 0; i < (bdoc.partes || 0); i++) DB.del(SDGRANDE, `b_${c.id}_${bdoc.ver}_${i}`).catch(console.error);
         sdTplMem = { ver, bytes };
         return sdBaseDe(doc);
       }
+      // lê o Word anexado e monta o modelo do cliente em cima do documento padrão
+      async function simPrepara(c, bdoc) {
+        S.sdOcup = "Lendo o documento anterior e montando o documento padrão…";
+        render();
+        await lib("jszip");
+        const ps = await Promise.all(Array.from({ length: bdoc.partes || 0 }, (_, i) => DB.get(SDGRANDE, `b_${c.id}_${bdoc.ver}_${i}`)));
+        if (!ps.length || ps.some((p) => !p || !p.b64)) throw new Error("o documento anexado não foi encontrado. Anexe o Word de novo.");
+        const orig = deB64(ps.map((p) => p.b64).join(""));
+        const teste = await SDAI.ler(sdBuf(orig), JSZip);
+        if (!teste.info.dataAtual || (Object.keys(teste.info.tem).length < 3 && !teste.info.slots.length))
+          throw new Error("Não reconheci este documento como um relatório de simulado do SDAI. Confira o arquivo ou comece do zero.");
+        const { info, bytes } = await sdMontaPadrao(orig);
+        return sdGuardaBase(c, bdoc, info, bytes);
+      }
+      // documento guardado no formato antigo: passa para o documento padrão (os dados continuam os mesmos)
+      async function sdConvertePadrao(c, b) {
+        S.sdOcup = "Passando o documento deste cliente para o documento padrão…";
+        render();
+        const tpl = await sdModelo(b);
+        const { info, bytes } = await sdMontaPadrao(new Uint8Array(tpl), b.info);
+        return sdGuardaBase(c, b.doc || b, info, bytes);
+      }
       // ensaio novo: nasce do último ensaio encerrado (se for mais novo que o documento) ou do documento anexado
-      function sdCria(c, b, dataIso) {
+      function sdCria(c, b, dataIso, opt) {
+        opt = opt || {};
         const I = b.info,
           V = I.val,
-          baseIso = isoBR(I.dataAtual);
+          Dd = I.padrao ? I.doc || {} : I,
+          baseIso = opt.dataAnt || (Dd.dataAtual ? isoBR(Dd.dataAtual) : "");
         const ult = S.sdl.filter((e) => e.status === "encerrado").sort(sdOrdem)[0];
         const P = ult && ult.data > baseIso ? sdDeDoc(ult) : null;
         const cp = (x) => clone(x || []);
@@ -7391,13 +7804,13 @@ label.sdcam { display: inline-block; }
           ? { data: P.data, alim: cp(P.med.alim), lacos: cp(P.med.lacos), sirenes: cp(P.med.sirenes), c6: cp(P.chk.c6), c7: cp(P.chk.c7), ac: cp(P.ev.ac) }
           : { data: baseIso, alim: cp(V.alim), lacos: cp(V.lacos), sirenes: cp(V.sirenes), c6: cp(V.c6), c7: cp(V.c7), ac: cp(V.ac) };
         const de = (k) => (P ? P.ev[k] : V[k]);
-        const n = Math.max(1, I.exec.length),
-          ex = P ? P.exec : I.exec;
+        const n = Math.max(1, (Dd.exec || []).length),
+          ex = P ? P.exec : Dd.exec || [];
         const e = {
           id: uid(),
           clienteId: c.id,
           equipeId: c.equipeId || "",
-          mp: sdMP(c, b),
+          mp: sdMP(c, b) || (I.padrao ? S.simGo.mp || "" : ""),
           status: "andamento",
           data: dataIso,
           autorId: S.user.uid,
@@ -7405,11 +7818,11 @@ label.sdcam { display: inline-block; }
           criadoEm: Date.now(),
           encerradoEm: 0,
           encerradoPor: "",
-          horaIni: (P && P.horaIni) || I.horaIni || "07:00",
-          horaFim: (P && P.horaFim) || I.horaFim || "15:00",
+          horaIni: (P && P.horaIni) || Dd.horaIni || "07:00",
+          horaFim: (P && P.horaFim) || Dd.horaFim || "15:00",
           exec: Array.from({ length: n }, (_, i) => ex[i] || ""),
-          resp: (P && P.resp) || I.resp || "",
-          respCliente: (P && P.respCliente) || I.respCliente || "",
+          resp: (P && P.resp) || Dd.resp || "",
+          respCliente: (P && P.respCliente) || Dd.respCliente || "",
           ant,
           med: { alim: ant.alim.map((r) => [r[0] || "Ok", "", ""]), lacos: ant.lacos.map(sdLinhaMed), sirenes: ant.sirenes.map(sdLinhaMed) },
           chk: P ? clone(P.chk) : { c4: cp(V.c4), c6: cp(V.c6), c7: cp(V.c7), c12: cp(V.c12) },
@@ -7417,6 +7830,35 @@ label.sdcam { display: inline-block; }
           fotos: {},
           leg: Object.fromEntries(I.slots.map((x) => [x.k, (P && P.leg[x.k]) || x.tit || ""])),
         };
+        if (I.padrao) {
+          e.padrao = 1;
+          e.modo = opt.modo || (I.doc && I.doc.dataAtual ? "antigo" : "zero");
+          if (opt.dataAnt) e.ant.data = opt.dataAnt;
+          const L = P && P.lab ? P.lab : I.lab || {};
+          e.lab = {};
+          for (const k of ["alim", "lacos", "sirenes"]) {
+            const al = k === "alim";
+            e.lab[k] = clone(L[k] || []);
+            const n2 = e.lab[k].length;
+            e.ant[k] = Array.from({ length: n2 }, (_, i) => (e.ant[k] || [])[i] || (al ? ["", "", ""] : ["", "", "", ""]));
+            e.med[k] = Array.from({ length: n2 }, (_, i) => (al ? [(e.ant[k][i] || [])[0] || "OK", "", ""] : sdLinhaMed(e.ant[k][i] || [])));
+          }
+          const pc = (P && P.cli) || {};
+          e.cli = { nome: pc.nome || (I.doc && I.doc.nome) || c.unidade || "", endereco: pc.endereco || (I.doc && I.doc.endereco) || "", razao: pc.razao || (I.doc && I.doc.razao) || "" };
+          e.ev.intx = P ? clone(P.ev.intx || []) : [];
+          // checklists do modelo padrão: uma resposta por pergunta do modelo
+          // (vindas de um simulado no formato antigo: casa pela pergunta)
+          if (P && !P.padrao && I.rotDoc) {
+            const tmp = { rot: I.rot, val: {} };
+            sdPorRotulo(tmp, { rot: I.rotDoc, val: P.chk });
+            e.chk = tmp.val;
+          }
+          for (const k of ["c4", "c6", "c7", "c12"]) {
+            const nR = ((I.rot || {})[k] || []).length;
+            const vz = k === "c6" || k === "c7" ? ["", "", ""] : "";
+            e.chk[k] = Array.from({ length: nR }, (_, i) => (e.chk[k] || [])[i] ?? clone(vz));
+          }
+        }
         gravar("sdaiEnsaios", e.id, sdDoc(e));
         S.sdl = [sdDoc(e), ...S.sdl];
         return e;
@@ -7514,7 +7956,7 @@ label.sdcam { display: inline-block; }
           P(
             "nc",
             "Não conformidades",
-            trazida + (tem("nc") || tem("nctx") ? sdNcBlocos(tem("nc")) : "") + (tem("inter") ? '<p style="margin-top:14px"><b>Nas interfaces</b></p>' + sdLista("inter", "Nenhuma não conformidade nas interfaces.") : ""),
+            trazida + (tem("nc") || tem("nctx") ? sdNcBlocos(tem("nc")) : "") + (tem("inter") ? '<p style="margin-top:14px"><b>Nas interfaces</b></p>' + sdLista("inter", "Nenhuma não conformidade nas interfaces.") + (I.padrao ? sdIntBlocos() : "") : ""),
           );        if (["c4", "c6", "c7", "c12"].some((k) => I.tem[k] && e.chk[k].length)) P("chk", "Checklists", sdChk());
         const outras = I.slots.filter((s) => /^x\d+$/.test(s.k) && !pressX.includes(s));
         if (outras.length) P("outras", "Outras fotos", outras.map((s) => sdFotos(s.k)).join(""));
@@ -7692,7 +8134,7 @@ label.sdcam { display: inline-block; }
         }
         const datas = card(
           "Datas do documento",
-          `<p class="sm">Documento anterior: <b>${esc(b ? b.arquivo || "" : "")}</b>${b && b.info ? " · ensaio de " + esc(b.info.dataAtual) : ""}.</p>
+          `<p class="sm">Documento anterior: <b>${esc(b ? b.arquivo || "" : "")}</b>${b && b.info ? (b.info.padrao ? (b.info.doc && b.info.doc.dataAtual ? " · ensaio de " + esc(b.info.doc.dataAtual) : "") : " · ensaio de " + esc(b.info.dataAtual)) : ""}.</p>
     <p class="sm">No Word novo, o que era “ensaio atual” vira <b>${bd(e.data)}</b> e o que era “ensaio anterior” vira <b>${bd(e.ant.data)}</b>. Datas, horários, MP, nomes e legendas das fotos são trocados sozinhos.</p>
     <button class="b o" data-a="sdPrevia">Baixar Word com as datas atualizadas (prévia)</button>${conf}`,
         );
@@ -7702,7 +8144,20 @@ label.sdcam { display: inline-block; }
     <p class="sm">“Cancelar e voltar ao diário” não apaga nada: o simulado fica em andamento e você continua depois pelo botão “Realizar simulado”. Enquanto estiver em andamento dá para excluir (para refazer do zero); se já encerrou, toque em Reabrir primeiro.</p>
     <p class="sm">Ao encerrar, o Word fica guardado na aba Simulados do diário e os valores de hoje passam a ser o “ensaio anterior” do próximo. As notas e os textos da conclusão saem como no documento anterior: ajuste no Word se precisar.</p>`,
         );
-        return sdTopo() + '<div class="aux">' + aviso + ro(cab, edita && aberto) + sdAssinCard(e) + datas + acoes + sdProx() + "</div>";
+        // documento padrão: data do ensaio anterior, dados do cliente que vão no cabeçalho e na capa, foto da fachada e matriz
+        const docP =
+          e.padrao && b && b.info.padrao
+            ? sdSec(
+                "docp",
+                "Documento padrão: capa e ensaio anterior",
+                `<div class="g">${fIn("sd.ant.data", "Data do ensaio anterior", { type: "date" })}</div>
+    <div class="g">${fIn("sd.cli.nome", "Nome do cliente (capa e cabeçalho)")}${fIn("sd.cli.razao", "Razão social")}</div>
+    <div class="g">${fIn("sd.cli.endereco", "Endereço")}</div>
+    ${sdFotos("fachada")}${sdFotos("matriz")}
+    <p class="sm">${b.info.slots.some((x) => x.k === "fachada") ? "" : "A foto da fachada veio do Word anterior. "}${b.info.slots.some((x) => x.k === "matriz") ? "" : "A matriz de causa e efeito veio do Word anterior."}</p>`,
+              )
+            : "";
+        return sdTopo() + '<div class="aux">' + aviso + ro(cab, edita && aberto) + ro(docP, edita && aberto) + sdAssinCard(e) + datas + acoes + sdProx() + "</div>";
       }
       /* ---- assinaturas (imagem) ----
          Coleção "assinaturas/{uid}": { uid, nome, img (PNG em base64, fundo transparente), w, h, atualizadaEm }.
@@ -7831,25 +8286,32 @@ label.sdcam { display: inline-block; }
           toast(err && err.code === "permission-denied" ? "Sem permissão para salvar a assinatura (as regras do Firebase precisam ser atualizadas)." : (err && err.message) || "Não consegui salvar a assinatura.");
         }
       }
-      function sdFormBase(troca) {
-        const G = S.simGo;
-        return `<p class="sm">${troca ? "Isto substitui o documento-base deste cliente." : "Este cliente ainda não tem o documento do simulado anterior."} Anexe o Word do simulado anterior e confira a MP e a data. O sistema troca as datas do documento e abre o formulário.</p>
-  <div class="row">${fIn("simGo.mp", "MP do cliente")}${fIn("simGo.data", "Data do simulado", { type: "date" })}</div>
-  <label class="b o" style="display:block;text-align:center;margin-top:10px">${simGoFile ? "Trocar o Word anexado" : "Anexar o Word do simulado anterior (.docx)"}<input id="simgofile" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden></label>
-  ${simGoFile ? `<p class="sm">Anexado: <b>${esc(simGoFile.name)}</b></p>` : ""}
-  <button class="b" data-a="sdAnexa" style="width:100%;margin-top:10px">Ler o documento e começar o simulado</button>
+      // começar um simulado novo: documento guardado, Word anterior ou do zero (sempre no documento padrão)
+      function sdFormNovo() {
+        const G = S.simGo,
+          b = S.sdB,
+          temDoc = !!(b && b.info);
+        const fileInp = `<label class="b o" style="display:block;text-align:center;margin-top:8px">${simGoFile ? "Trocar o Word anexado" : "Anexar o Word do simulado anterior (.docx)"}<input id="simgofile" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style="display:none"></label>${simGoFile ? `<p class="sm">Anexado: <b>${esc(simGoFile.name)}</b></p>` : ""}`;
+        return `<p class="sm">O Word sai sempre no <b>documento padrão</b>. Escolha de onde vêm os dados do ensaio anterior.</p>
+  <div class="row">${fIn("simGo.mp", "MP do cliente")}${fIn("simGo.data", "Data deste simulado", { type: "date" })}</div>
+  ${
+    temDoc
+      ? `<div class="eq" style="margin-top:12px"><b>Usar o documento guardado</b><p class="sm">${esc(b.arquivo || "Documento do cliente")}${b.info.doc && b.info.doc.dataAtual ? " · ensaio de " + esc(b.info.doc.dataAtual) : b.info.dataAtual && !b.info.padrao ? " · ensaio de " + esc(b.info.dataAtual) : ""}. Os valores do último simulado encerrado viram o “ensaio anterior”.</p><button class="b" data-a="sdIniciaHoje" style="width:100%">Começar com o documento guardado</button></div>`
+      : ""
+  }
+  <div class="eq" style="margin-top:12px"><b>Anexar o Word do simulado anterior</b><p class="sm">O sistema lê datas, medições, listas, não conformidades, a foto da fachada e a matriz de causa e efeito, e monta tudo no documento padrão.</p>${fileInp}<button class="b${temDoc ? " o" : ""}" data-a="sdAnexa" style="width:100%;margin-top:8px">Ler o Word e começar</button></div>
+  <div class="eq" style="margin-top:12px"><b>Começar do zero</b><p class="sm">Documento padrão em branco: você preenche tudo no sistema. Informe a data do ensaio anterior (se houver) e a data deste simulado.</p><div class="row">${fIn("simGo.dataAnt", "Data do ensaio anterior", { type: "date" })}</div><button class="b o" data-a="sdZero" style="width:100%;margin-top:8px">Começar do zero</button></div>
   <p class="sm" id="simGoMsg">${esc(G.ocup || "")}</p>`;
       }
       function vSimHome() {
         const topo = (t) => `<div class="card"><h2>Simulado SDAI</h2>${t}</div>`;
         if (S.sdOcup) return topo(`<p class="center">${esc(S.sdOcup)}</p>`);
         if (S.sdErro) return topo(`<div class="note">${esc(S.sdErro)}</div><a class="b" href="index.html" style="display:inline-block;text-decoration:none">Voltar ao diário</a>`);
-        if (S.sdCli && !S.sdB) return topo(`<p><b>${esc(S.sdCli.unidade)}</b></p>` + sdFormBase(false) + `<a class="b o" href="index.html" style="display:block;text-align:center;text-decoration:none;margin-top:8px">Voltar ao diário</a>`);
-        if (S.sdCli && S.sdB)
+        if (S.sdCli)
           return topo(
-            `<p>${esc(S.sdCli.unidade)} · ${esc(S.sdB.mp || "sem MP")}</p><p class="sm">Documento-base: ${esc(S.sdB.arquivo || "")}${S.sdB.info && S.sdB.info.dataAtual ? " · ensaio de " + esc(S.sdB.info.dataAtual) : ""}.</p>
-    <button class="b" data-a="sdIniciaHoje">Iniciar novo simulado (data de hoje)</button><a class="b o" href="index.html" style="display:inline-block;text-decoration:none">Voltar ao diário</a>
-    <details class="eq" style="margin-top:12px"><summary><b>Anexar outro Word do simulado anterior</b></summary>${sdFormBase(true)}</details>`,
+            `<p><b>${esc(S.sdCli.unidade)}</b>${S.sdB && S.sdB.mp ? " · " + esc(S.sdB.mp) : ""}</p>` +
+              sdFormNovo() +
+              `<a class="b o" href="index.html" style="display:block;text-align:center;text-decoration:none;margin-top:8px">Voltar ao diário</a>`,
           );
         return topo('<p class="center">Carregando…</p>');
       }
@@ -7939,6 +8401,43 @@ label.sdcam { display: inline-block; }
           afterChange("sd");
           render();
         },
+        sdIntG(el) {
+          if (!sdEditavel()) return;
+          S.sd.ev.intx = S.sd.ev.intx || [];
+          S.sd.ev.intx.push([el.dataset.t || "", "", uid()]);
+          afterChange("sd");
+          render();
+        },
+        sdMedAdd(el) {
+          const e = S.sd,
+            k = el.dataset.k;
+          if (!sdEditavel() || !e.lab) return;
+          const al = k === "alim";
+          e.lab[k] = e.lab[k] || [];
+          e.lab[k].push(al ? ["", "", "", ""] : ["", ""]);
+          e.ant[k].push(al ? ["", "", ""] : ["", "", "", ""]);
+          e.med[k].push(al ? ["OK", "", ""] : ["OK", "Normal", "", ""]);
+          afterChange("sd");
+          render();
+        },
+        sdMedRm(el) {
+          const e = S.sd,
+            k = el.dataset.k,
+            i = +el.dataset.i;
+          if (!sdEditavel() || !e.lab) return;
+          const nf = (e.fotos[k] || []).filter((f) => String(f.dev) === String(i)).length;
+          if (!confirm(`Remover esta linha${nf ? ` e as ${nf} foto(s) dela` : ""}?`)) return;
+          for (const l of [e.lab[k], e.ant[k], e.med[k]]) l.splice(i, 1);
+          e.fotos[k] = (e.fotos[k] || [])
+            .filter((f) => {
+              if (String(f.dev) !== String(i)) return true;
+              sdFotoApagadas.add(f.id);
+              return false;
+            })
+            .map((f) => (f.dev !== "" && f.dev != null && +f.dev > i ? { ...f, dev: String(+f.dev - 1) } : f));
+          afterChange("sd");
+          render();
+        },
         sdNcG(el) {
           if (!sdEditavel()) return;
           S.sd.ev.nctx.push([el.dataset.t || "", "", uid()]);
@@ -8006,13 +8505,50 @@ label.sdcam { display: inline-block; }
           flushAll();
           sdWord(true);
         },
-        sdIniciaHoje() {
+        async sdIniciaHoje() {
           const c = S.sdCli,
-            b = S.sdB;
-          if (!c || !b || S.sdl.some((x) => x.status !== "encerrado")) return;
-          S.sd = sdCria(c, b, hoje());
-          abrePadrao();
-          go("sini");
+            G = S.simGo;
+          let b = S.sdB;
+          if (!c || !b || S.sdl.some((x) => x.status !== "encerrado") || S.sdOcup) return;
+          try {
+            if (!b.info.padrao) b = S.sdB = await sdConvertePadrao(c, b);
+            S.sdOcup = "";
+            S.sd = sdCria(c, b, G.data || hoje(), { modo: "antigo" });
+            abrePadrao();
+            go("sini");
+          } catch (err) {
+            console.error(err);
+            S.sdOcup = "";
+            toast("Não consegui abrir o documento guardado: " + (err.message || err.code));
+            render();
+          }
+        },
+        async sdZero() {
+          const c = S.sdCli,
+            G = S.simGo;
+          if (!c || S.sdOcup) return;
+          if (!G.data) return toast("Informe a data deste simulado.");
+          if (G.dataAnt && G.dataAnt >= G.data) return toast("A data do ensaio anterior precisa ser antes da data deste simulado.");
+          if ((S.sdl || []).some((x) => x.status === "andamento")) return toast("Já existe um simulado em andamento deste cliente.");
+          if (DB.mode === "firebase" && navigator.onLine === false) return toast("Sem conexão. Tente quando tiver internet.");
+          try {
+            if (S.sdB && S.sdB.ver && !confirm("Começar do zero troca o documento guardado deste cliente pelo documento padrão em branco. Continuar?")) return;
+            S.sdOcup = "Montando o documento padrão em branco…";
+            render();
+            const { info, bytes } = await sdMontaPadrao(null);
+            const mp = String(G.mp || "").toUpperCase().replace(/\s+/g, "");
+            S.sdB = await sdGuardaBase(c, S.sdB && S.sdB.ver ? S.sdB : null, info, bytes, { mp, arquivo: "Documento padrão (começou do zero)", enviadoEm: Date.now(), enviadoPorId: S.user.uid });
+            S.sdOcup = "";
+            S.sd = sdCria(c, S.sdB, G.data, { modo: "zero", dataAnt: G.dataAnt || "" });
+            abrePadrao();
+            go("sini");
+            toast("Simulado começado do zero no documento padrão.");
+          } catch (err) {
+            console.error(err);
+            S.sdOcup = "";
+            toast("Não consegui começar do zero: " + (err.message || err.code));
+            render();
+          }
         },
         async sdEncerra() {
           const e = S.sd;
