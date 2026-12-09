@@ -7789,6 +7789,55 @@ label.sdcam { display: inline-block; }
         const { info, bytes } = await sdMontaPadrao(new Uint8Array(tpl), b.info);
         return sdGuardaBase(c, b.doc || b, info, bytes);
       }
+      // simulado feito no formato antigo -> documento padrão (mesmos dados; rótulos e perguntas vêm do documento guardado)
+      function sdMigraPadrao(e0, b, c) {
+        const I = b.info,
+          e = clone(e0);
+        if (e.padrao || !I.padrao) return e;
+        e.padrao = 1;
+        e.modo = e.modo || "antigo";
+        const L = I.lab || {};
+        e.lab = {};
+        e.ant = e.ant || {};
+        e.med = e.med || {};
+        for (const k of ["alim", "lacos", "sirenes"]) {
+          const al = k === "alim",
+            n = Math.max((L[k] || []).length, (e.ant[k] || []).length, (e.med[k] || []).length);
+          e.lab[k] = Array.from({ length: n }, (_, i) => clone((L[k] || [])[i] || (al ? ["", "", "", ""] : ["", ""])));
+          e.ant[k] = Array.from({ length: n }, (_, i) => (e.ant[k] || [])[i] || (al ? ["", "", ""] : ["", "", "", ""]));
+          e.med[k] = Array.from({ length: n }, (_, i) => (e.med[k] || [])[i] || (al ? ["", "", ""] : ["", "", "", ""]));
+        }
+        const D = I.doc || {};
+        e.cli = { nome: (e.cli && e.cli.nome) || D.nome || (c && c.unidade) || "", endereco: (e.cli && e.cli.endereco) || D.endereco || "", razao: (e.cli && e.cli.razao) || D.razao || "" };
+        e.ev = e.ev || {};
+        e.ev.intx = e.ev.intx || [];
+        if (I.rotDoc) {
+          const tmp = { rot: I.rot, val: {} };
+          sdPorRotulo(tmp, { rot: I.rotDoc, val: e.chk || {} });
+          e.chk = tmp.val;
+        }
+        for (const k of ["c4", "c6", "c7", "c12"]) {
+          const nR = ((I.rot || {})[k] || []).length,
+            vz = k === "c6" || k === "c7" ? ["", "", ""] : "";
+          e.chk[k] = Array.from({ length: nR }, (_, i) => (e.chk[k] || [])[i] ?? clone(vz));
+        }
+        e.leg = e.leg || {};
+        e.fotos = e.fotos || {};
+        return e;
+      }
+      // passa o simulado aberto para o documento padrão (e o documento guardado do cliente, se ainda for o antigo)
+      async function sdPassaPadrao() {
+        const e = S.sd,
+          c = S.sdCli;
+        if (!e || !c || e.padrao || !S.sdB) return false;
+        if (!S.sdB.info.padrao) S.sdB = await sdConvertePadrao(c, S.sdB);
+        S.sdOcup = "";
+        const n = sdMigraPadrao(e, S.sdB, c);
+        Object.keys(e).forEach((k) => delete e[k]);
+        Object.assign(e, n);
+        await sdSalvaEnsaio(e);
+        return true;
+      }
       // ensaio novo: nasce do último ensaio encerrado (se for mais novo que o documento) ou do documento anexado
       function sdCria(c, b, dataIso, opt) {
         opt = opt || {};
@@ -7866,6 +7915,8 @@ label.sdcam { display: inline-block; }
 
       /* ---- geração do Word ---- */
       async function sdGera(e, c, b) {
+        // simulado antigo com o documento do cliente já no padrão: sai no padrão
+        if (!e.padrao && b.info && b.info.padrao) e = sdMigraPadrao(e, b, c);
         await lib("jszip");
         const tpl = await sdModelo(b);
         const ids = Object.values(e.fotos).flat().map((f) => f.id),
@@ -8140,7 +8191,7 @@ label.sdcam { display: inline-block; }
         );
         const acoes = card(
           "Word e encerramento",
-          `<button class="b" data-a="sdGerar">Gerar Word</button>${edita ? (aberto ? '<button class="b o" data-a="sdEncerra">Encerrar simulado</button>' : '<button class="b o" data-a="sdReabre">Reabrir simulado</button>') : ""}${edita && aberto ? '<button class="b o" data-a="sdDel">Excluir este simulado</button>' : ""}
+          `${!e.padrao && edita && aberto ? '<div class="note">Este simulado está no formato antigo do Word.</div><button class="b" data-a="sdPadraoJa">Passar para o documento padrão</button>' : ""}<button class="b" data-a="sdGerar">Gerar Word</button>${edita ? (aberto ? '<button class="b o" data-a="sdEncerra">Encerrar simulado</button>' : '<button class="b o" data-a="sdReabre">Reabrir simulado</button>') : ""}${edita && aberto ? '<button class="b o" data-a="sdDel">Excluir este simulado</button>' : ""}
     <p class="sm">“Cancelar e voltar ao diário” não apaga nada: o simulado fica em andamento e você continua depois pelo botão “Realizar simulado”. Enquanto estiver em andamento dá para excluir (para refazer do zero); se já encerrou, toque em Reabrir primeiro.</p>
     <p class="sm">Ao encerrar, o Word fica guardado na aba Simulados do diário e os valores de hoje passam a ser o “ensaio anterior” do próximo. As notas e os textos da conclusão saem como no documento anterior: ajuste no Word se precisar.</p>`,
         );
@@ -8578,6 +8629,21 @@ label.sdcam { display: inline-block; }
           e.encerradoEm = 0;
           e.encerradoPor = "";
           sdSalvaEnsaio(e);
+          render();
+          if (!e.padrao && confirm("Este simulado está no formato antigo.\n\nPassar para o documento padrão novo? (OK = documento padrão, Cancelar = manter o formato antigo)")) A.sdPadraoJa();
+        },
+        async sdPadraoJa() {
+          const e = S.sd;
+          if (!e || e.padrao || !sdPodeEditar(e) || e.status === "encerrado") return;
+          try {
+            await sdPassaPadrao();
+            abrePadrao();
+            toast("Simulado passado para o documento padrão");
+          } catch (err) {
+            console.error(err);
+            S.sdOcup = "";
+            toast("Não consegui passar para o documento padrão: " + (err.message || err.code));
+          }
           render();
         },
         sdDel() {
