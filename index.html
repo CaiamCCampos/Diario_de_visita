@@ -4205,11 +4205,12 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         if (e.target.dataset && e.target.dataset.disp !== undefined) {
           const b = e.target.dataset.disp,
             t = e.target.value.trim();
-          const L = invDoCliente(cliDoPath(b));
+          const cliP = cliDoPath(b);
+          const L = invDoCliente(cliP);
           const d = L.find((x) => x.id === t);
-          // um dispositivo = uma pendência aberta
+          // um dispositivo = uma pendência aberta (do MESMO cliente: os IDs do inventário se repetem entre clientes, ex.: CFTV-0028)
           const meuId = val(b + ".id") || val(b + ".pendId") || "";
-          const outra = d && [...(S.pendAbertas || []), ...(S.pc || []), ...((S.visit && S.visit.pend) || [])].find((p) => p.aberta && !p.desconsiderada && p.dispId === d.id && p.id !== meuId);
+          const outra = d && [...(S.pendAbertas || []), ...(S.pc || []), ...((S.visit && S.visit.pend) || [])].find((p) => p.aberta && !p.desconsiderada && p.dispId === d.id && p.id !== meuId && (!p.clienteId || !cliP || p.clienteId === cliP.id));
           if (outra) {
             // central, painel, controladora, NVR/DVR e servidor podem ter vários problemas diferentes ao mesmo tempo (ex.: laços de uma central)
             const multiplo = /CENTRAL|PAINEL|CONTROLADORA|NVR|DVR|SERVIDOR/.test(semAc(`${d.tipo} ${d.tag}`).toUpperCase());
