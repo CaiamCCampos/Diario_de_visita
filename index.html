@@ -2342,6 +2342,28 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       const ligadosD = (L, q) => L.filter((d) => d.quadro && nQ(d.quadro) === nQ(q.tag) && d.id !== q.id);
       const SEM_REDE_D = ["OFFLINE", "FALHA"];
       // quadro voltou: pergunta e devolve para ONLINE os dispositivos ligados a ele que estavam sem rede
+      // situação mudada pelo diário: acerta também o resumo do inventário (cartões da lista de inventários e comando de voz)
+      async function ajustaResumoD(clienteId, trocas) {
+        if (!clienteId || !trocas.length) return;
+        try {
+          await DB.atualiza("inventarioMeta", clienteId, (m) => {
+            const st = m.resumo && m.resumo.status;
+            if (!st) return false;
+            trocas.forEach(([a, b]) => {
+              const ka = a || "-",
+                kb = b || "-";
+              st[ka] = Math.max(0, (st[ka] || 0) - 1);
+              if (!st[ka]) delete st[ka];
+              st[kb] = (st[kb] || 0) + 1;
+            });
+            const d = new Date();
+            m.atualizadoEm = `${bd(hoje())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+            m.atualizadoPor = S.me.nome || "";
+          });
+        } catch (e) {
+          console.warn("resumo do inventário", e.code || e.message);
+        }
+      }
       async function cascataQuadroD(p) {
         const ci = S.invCli[p.clienteId],
           L = ci ? ci.itens : [];
@@ -2354,14 +2376,18 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         const d0 = new Date(),
           quando = `${bd(hoje())} ${pad(d0.getHours())}:${pad(d0.getMinutes())}`;
         let n = 0;
+        const trocas = [];
         for (const [sis, ids] of Object.entries(porSis))
           await naFila(async () => {
             const id = `${p.clienteId}__${semAc(sis).toUpperCase()}`;
             let k = 0;
+            let tr = [];
             await DB.atualiza("inventario", id, (doc) => {
               k = 0;
+              tr = [];
               (doc.itens || []).forEach((it) => {
                 if (!ids.includes(it.id) || !SEM_REDE_D.includes(it.status)) return;
+                tr.push([it.status, "ONLINE"]);
                 it.statusOrigem = { pendId: p.id, titulo: "Quadro " + q.tag + " voltou", antes: it.status, depois: "ONLINE", em: quando, por: S.me.nome || "" };
                 it.status = "ONLINE";
                 it.alteradoEm = quando;
@@ -2373,7 +2399,9 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
               doc.atualizadoPor = S.me.nome || "";
             });
             n += k;
+            trocas.push(...tr);
           });
+        await ajustaResumoD(p.clienteId, trocas);
         sr.forEach((d) => (d.status = "ONLINE"));
         if (DB.audit) DB.audit("quadro voltou: dispositivos ligados para ONLINE", "inventario", p.clienteId, `${q.tag} · ${n}`);
         toast(`${n} dispositivo(s) do quadro ${q.tag} voltaram para ONLINE no inventário`);
@@ -2414,6 +2442,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             });
             if (!achou) throw new Error("dispositivo não encontrado no inventário");
             if (mudou && DB.audit) DB.audit("situação do dispositivo pela pendência", "inventario", id, `${p.dispId} ${antes || "—"} → ${p.dispStatus} · ${p.titulo || ""}`);
+            if (mudou) await ajustaResumoD(p.clienteId, [[antes, p.dispStatus]]);
           });
           p.dispAplicado = chave;
           [...(S.pc || []), ...((S.visit && S.visit.pend) || [])].forEach((x) => x.id === p.id && (x.dispAplicado = chave));
@@ -4574,9 +4603,34 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             pushHist(p, { data, hora: horaHM(), ts: Date.now(), visitaId: v.id, status: p.concluir ? "Concluída" : p.nova ? "Aberta" : "Atualizada", por: S.me.nome, alt: dif0 });
             gravar("pendencias", p.id, semTransitorios(p));
           }
+          // um dispositivo = uma pendência aberta (centrais/painéis/controladoras/NVR: uma por problema)
+          const abertasCli = (S.pendAbertas || []).filter((x) => x.clienteId === c.id && x.aberta && !x.desconsiderada);
+          const criadasAqui = {};
+          const nTxt = (x) => semAc(String(x || "")).toUpperCase().replace(/\s+/g, " ").trim();
           for (const it of v.itens) {
             // corretivas não resolvidas viram pendência
-            const old = it.pendId ? await DB.get("pendencias", it.pendId) : null;
+            let old = it.pendId ? await DB.get("pendencias", it.pendId) : null;
+            let juntou = null;
+            if (!it.resolvido && !it.pendId && it.dispId) {
+              const d = invDoCliente(c).find((x) => x.id === it.dispId);
+              const multiplo = /CENTRAL|PAINEL|CONTROLADORA|NVR|DVR|SERVIDOR/.test(semAc(`${(d && d.tipo) || ""} ${it.dispTag || ""}`).toUpperCase());
+              const mesmo = (x) => !multiplo || nTxt(x.problema || x.titulo) === nTxt(it.problema || it.titulo);
+              const ex = (criadasAqui[it.dispId] || []).find(mesmo) || abertasCli.find((x) => x.dispId === it.dispId && mesmo(x));
+              if (ex) {
+                juntou = (await DB.get("pendencias", ex.id).catch(() => null)) || ex;
+                it.pendId = juntou.id;
+              }
+            }
+            if (juntou) {
+              // junta o atendimento na pendência que já existe (só ações, observação e histórico: vale para qualquer perfil)
+              const p = juntou;
+              p.acoes = [...new Set([...(p.acoes || []), ...(it.acoes || [])])];
+              const extra = [it.problema && nTxt(it.problema) !== nTxt(p.problema) ? "Problema: " + it.problema : "", it.diag ? "Diagnóstico: " + it.diag : "", it.texto || "", it.obs || ""].filter(Boolean).join("\n");
+              if (extra) p.obs = [p.obs, `Visita de ${bd(data)}: ${extra}`].filter(Boolean).join("\n");
+              pushHist(p, { data, hora: horaHM(), ts: Date.now(), visitaId: v.id, status: it.status || "Atualizada", por: S.me.nome + " (atendimento da visita juntado: mesmo dispositivo)" });
+              gravar("pendencias", p.id, p);
+              continue;
+            }
             if (!it.resolvido) {
               if (!it.pendId) it.pendId = uid();
               const p = old || {
@@ -4608,6 +4662,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
               delete p.concluidaEm;
               pushHist(p, { data, visitaId: v.id, status: it.status || "" });
               gravar("pendencias", p.id, p);
+              if (it.dispId) (criadasAqui[it.dispId] = criadasAqui[it.dispId] || []).push(p);
             } else {
               // resolvida na própria visita: fica registrada como pendência concluída (aberta e concluída no mesmo dia)
               if (!old && !(it.titulo || it.problema || it.diag || it.texto || it.solucao)) continue;

@@ -2067,6 +2067,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             });
             if (!S.aba || (!S.inv[S.aba] && !["alertas", "legenda", "senhas", "catalogo", "pendencias", "capacidade", "problemas"].includes(S.aba))) S.aba = SISTEMAS.find((s) => S.inv[s]) || Object.keys(S.inv)[0] || "alertas";
             render();
+            confereResumo();
           }),
           ...(pode("inv.acesso")
             ? [
@@ -2080,6 +2081,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             : []),
           DB.listen("inventarioMeta", ehAdmin() ? { clienteId: id } : { clienteId: id, equipeId: S.me.equipeId }, null, (a) => {
             S.meta = a[0] || null;
+            confereResumo();
             render();
           }),
         );
@@ -2797,6 +2799,20 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       function itemAtual() {
         const doc = S.inv[S.aba];
         return doc ? (doc.itens || []).find((i) => i.id === S.aberto) : null;
+      }
+      // resumo gravado diferente dos dispositivos (ex.: situação mudada pelo diário antes de 10/12): recalcula uma vez ao abrir o cliente
+      let resumoTimer = null;
+      function confereResumo() {
+        clearTimeout(resumoTimer);
+        resumoTimer = setTimeout(() => {
+          const cli = S.cliId;
+          if (!cli || !S.meta || !pode("inv.editar") || (S.resumoOk || {})[cli] || !Object.keys(S.inv).length) return;
+          const g = S.meta.resumo || {},
+            r = resumo(S.inv, S.meta, S.aces);
+          (S.resumoOk = S.resumoOk || {})[cli] = true;
+          if (g.total === r.total && igualJ(g.status || {}, r.status || {})) return;
+          salvaMeta(() => {}).then((ok) => ok && audita("recalculou resumo", "inventarioMeta", cli, `${cliNome(cli)} · total ${g.total}→${r.total} · ${JSON.stringify(g.status || {})} → ${JSON.stringify(r.status)}`));
+        }, 2500);
       }
       async function salvaMeta(mod) {
         const novo = { id: S.cliId, clienteId: S.cliId, equipeId: (S.clientes.find((c) => c.id === S.cliId) || {}).equipeId || "", versao: 1, decisoes: {}, legenda: {}, importAlertas: [] };
