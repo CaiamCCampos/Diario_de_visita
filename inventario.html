@@ -1820,11 +1820,36 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         return { orfas, dup, semPend, tagVelha, tagDe };
       }
       const nArrumar = (D) => D.orfas.length + D.dup.reduce((a, d) => a + d.sai.length, 0) + D.semPend.length + D.tagVelha.length;
+      /* pendência cujo dispositivo saiu do inventário: a automática (aberta pelo inventário) é apagada;
+         a escrita no diário NUNCA é apagada — passa para o dispositivo que ficou com a mesma TAG (ex.: duplicado removido)
+         ou só fica sem dispositivo, com o histórico registrando a troca. */
+      async function desligaPend(p, semEste = "") {
+        if (p.origem === "inventário") return DB.del("pendencias", p.id).catch((e) => console.warn("pendência", p.id, e.code || e.message));
+        const tg = semAcento(p.dispTag || "").toUpperCase().trim();
+        let novo = null;
+        if (tg)
+          for (const [sis, d] of Object.entries(S.inv)) {
+            const it = (d.itens || []).find((i) => i.id !== p.dispId && i.id !== semEste && semAcento(i.tag || "").toUpperCase().trim() === tg);
+            if (it) {
+              novo = [sis, it];
+              break;
+            }
+          }
+        const q = { ...p },
+          d1 = new Date();
+        if (novo) Object.assign(q, { dispId: novo[1].id, dispTag: novo[1].tag || "", dispIp: novo[1].ip || "", dispPav: novo[1].pav || "", dispStatus: novo[1].status || "", dispSis: novo[0] });
+        else ["dispId", "dispTag", "dispIp", "dispPav", "dispStatus", "dispSis", "dispAplicado"].forEach((k) => delete q[k]);
+        q.historico = [...(p.historico || []), { data: hoje(), hora: `${pad(d1.getHours())}:${pad(d1.getMinutes())}`, ts: Date.now(), status: "Atualizada", por: meuNome() + " (inventário: o dispositivo saiu do inventário)", alt: [{ c: "Dispositivo do inventário", de: `${p.dispId} ${p.dispTag || ""}`.trim(), para: novo ? `${novo[1].id} ${novo[1].tag || ""}`.trim() : "nenhum" }] }];
+        return DB.set("pendencias", p.id, q).catch((e) => console.warn("pendência", p.id, e.code || e.message));
+      }
       // apaga as órfãs e junta as duplicadas na que tem mais informação (as ações e o histórico das outras vão junto)
       async function arrumaPend(D = diagPend(), silencioso = false) {
         let n = 0;
         for (const p of D.orfas) {
-          await DB.del("pendencias", p.id).catch((e) => console.warn("órfã", p.id, e.code || e.message));
+          if (p.origem === "inventário") {
+            // automática: o dispositivo saiu do inventário, a pendência some junto
+            await DB.del("pendencias", p.id).catch((e) => console.warn("órfã", p.id, e.code || e.message));
+          } else await desligaPend(p);
           n++;
         }
         for (const { fica, sai } of D.dup) {
@@ -2662,7 +2687,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         const DP = diagPend(),
           nArr = nArrumar(DP);
         const avisoArr = nArr
-          ? `<div class="card" style="border:1px solid #c47a00;background:#fff6e0"><b>Pendências para arrumar</b><div class="sm" style="margin:4px 0 8px">${DP.dup.length ? `${DP.dup.reduce((a, d) => a + d.sai.length, 0)} duplicada(s) — mesmo dispositivo com mais de uma pendência automática (aberta pelo inventário): ${DP.dup.map((d) => esc(d.fica.dispTag || d.fica.titulo)).slice(0, 12).join(", ")}${DP.dup.length > 12 ? "…" : ""}. ` : ""}${DP.orfas.length ? `${DP.orfas.length} de dispositivo(s) que não existe(m) mais no inventário: ${DP.orfas.map((p) => esc(p.dispTag || p.titulo)).slice(0, 12).join(", ")}${DP.orfas.length > 12 ? "…" : ""}. ` : ""}${DP.semPend.length ? `${DP.semPend.length} dispositivo(s) sem rede sem pendência: ${DP.semPend.map(([, it]) => esc(it.tag || it.id)).slice(0, 12).join(", ")}${DP.semPend.length > 12 ? "…" : ""}. ` : ""}${DP.tagVelha.length ? `${DP.tagVelha.length} pendência(s) com a TAG antiga: ${DP.tagVelha.map((p) => esc((p.dispTag || p.titulo) + " → " + DP.tagDe.get(p.dispId))).slice(0, 8).join(", ")}.` : ""}</div>${ehAdmin() ? `<button class="b s" data-a="arrumaPend" style="margin:0">Arrumar agora</button> <span class="sm">As duplicadas viram uma só (fica a que tem causa/problema/ações, e o resto é juntado nela); as sem dispositivo são apagadas. Pendências escritas no diário nunca são juntadas.</span>` : '<span class="sm">Peça ao administrador para arrumar.</span>'}</div>`
+          ? `<div class="card" style="border:1px solid #c47a00;background:#fff6e0"><b>Pendências para arrumar</b><div class="sm" style="margin:4px 0 8px">${DP.dup.length ? `${DP.dup.reduce((a, d) => a + d.sai.length, 0)} duplicada(s) — mesmo dispositivo com mais de uma pendência automática (aberta pelo inventário): ${DP.dup.map((d) => esc(d.fica.dispTag || d.fica.titulo)).slice(0, 12).join(", ")}${DP.dup.length > 12 ? "…" : ""}. ` : ""}${DP.orfas.length ? `${DP.orfas.length} de dispositivo(s) que não existe(m) mais no inventário: ${DP.orfas.map((p) => esc(p.dispTag || p.titulo)).slice(0, 12).join(", ")}${DP.orfas.length > 12 ? "…" : ""}. ` : ""}${DP.semPend.length ? `${DP.semPend.length} dispositivo(s) sem rede sem pendência: ${DP.semPend.map(([, it]) => esc(it.tag || it.id)).slice(0, 12).join(", ")}${DP.semPend.length > 12 ? "…" : ""}. ` : ""}${DP.tagVelha.length ? `${DP.tagVelha.length} pendência(s) com a TAG antiga: ${DP.tagVelha.map((p) => esc((p.dispTag || p.titulo) + " → " + DP.tagDe.get(p.dispId))).slice(0, 8).join(", ")}.` : ""}</div>${ehAdmin() ? `<button class="b s" data-a="arrumaPend" style="margin:0">Arrumar agora</button> <span class="sm">As duplicadas viram uma só (fica a que tem causa/problema/ações, e o resto é juntado nela). Sem dispositivo: as automáticas são apagadas; as escritas no diário nunca são apagadas — passam para o dispositivo que ficou com a mesma TAG, ou ficam sem dispositivo. Pendências escritas no diário nunca são juntadas.</span>` : '<span class="sm">Peça ao administrador para arrumar.</span>'}</div>`
           : "";
         return `${avisoArr}<div class="kpis"><div class="kpi red"><div class="r">Em aberto</div><div class="n">${ab.length}</div></div><div class="kpi ok"><div class="r">Concluídas</div><div class="n">${co.length}</div></div><div class="kpi"><div class="r">Tempo médio para concluir</div><div class="n">${tm.length ? Math.round(tm.reduce((a, b) => a + b, 0) / tm.length) + " d" : "—"}</div></div></div>
   <div class="note" style="background:#f6f6f7">Estas são as pendências do diário para este cliente. Dispositivo que fica OFFLINE ou em FALHA no inventário abre uma pendência automaticamente; se ele for marcado como VAZIO, a pendência é desconsiderada. A conclusão é sempre feita no diário.</div>
@@ -3572,8 +3597,9 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           if (await salvaSistema(sis, ac)) {
             audita("excluiu dispositivo", "inventario", doc.id, `${cliNome(S.cliId)} · ${it.id} · ${it.tag}`);
             const dele = (S.pend || []).filter((p) => p.aberta && p.dispId === it.id);
-            for (const p of dele) await DB.del("pendencias", p.id).catch((e) => console.warn("pendência", p.id, e.code || e.message));
-            toast("Dispositivo excluído" + (dele.length ? ` · ${dele.length} pendência(s) dele apagada(s)` : ""));
+            for (const p of dele) await desligaPend(p, it.id);
+            const nAuto = dele.filter((p) => p.origem === "inventário").length;
+            toast("Dispositivo excluído" + (nAuto ? ` · ${nAuto} pendência(s) automática(s) dele apagada(s)` : "") + (dele.length - nAuto ? ` · ${dele.length - nAuto} pendência(s) do diário mantida(s)` : ""));
           }
         },
         criaCat(el) {
@@ -3768,13 +3794,14 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             // guarda tudo antes: ao apagar o 1º documento a tela se atualiza e S.inv/S.pend mudam
             const docs = Object.values(S.inv).map((d) => d.id),
               cliId = S.cliId,
-              pends = (S.pend || []).filter((x) => x.aberta && x.dispId).map((p) => p.id);
+              pends = (S.pend || []).filter((x) => x.aberta && x.dispId);
             for (const id of docs) {
               await DB.del("inventario", id);
               await DB.del("inventarioAcessos", id).catch(() => {});
             }
             await DB.del("inventarioMeta", cliId);
-            for (const id of pends) await DB.del("pendencias", id).catch(() => {});
+            S.inv = {}; // nada sobra para religar: as do diário só ficam sem dispositivo
+            for (const p of pends) await desligaPend(p);
             audita("excluiu inventário", "inventarioMeta", S.cliId, nome);
             toast("Inventário excluído");
             go("lista");
