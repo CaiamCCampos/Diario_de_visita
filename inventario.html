@@ -1176,6 +1176,11 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         "SENHA/ACESSO REMOTO": "senha2",
         "SENHA/REMOTO": "senha2",
         "VERSÃO DE FIRMWARE": "firmware",
+        // tabela com conjunto + equipamento (ex.: SCA: "CATRACA TER 01" → CONTROLADOR / FACIAL ENTRADA / FACIAL SAÍDA)
+        EQUIPAMENTO: "equip",
+        "NOME NO W-ACCESS": "tag",
+        "NOME NO SISTEMA": "tag",
+        "NOME NO SOFTWARE": "tag",
         // colunas da planilha que o próprio sistema exporta (para atualizar e subir de novo)
         ID: "id",
         FIRMWARE: "firmware",
@@ -1202,11 +1207,13 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         "PENDÊNCIAS EM ABERTO": "-",
         "SENHA CONFIRMADA EM": "-",
       };
+      // coluna PORTA na aba de CFTV = canal do NVR
+      const sinon = (sistema, h) => (sistema === "CFTV" && (h === "PORTA" || h === "PORTA DO NVR") ? "canal" : SINONIMOS[h]);
       const STATUS = ["ONLINE", "OPERANDO", "FALHA", "OFFLINE", "VAZIO"];
       // "VERIFICAR" deixou de existir: virou FALHA (planilhas antigas e dados já gravados)
       const normSt = (x) => {
         const v = String(x || "").trim().toUpperCase();
-        return v === "VERIFICAR" ? "FALHA" : v === "ON" ? "ONLINE" : v === "OFF" ? "OFFLINE" : v;
+        return v === "VERIFICAR" ? "FALHA" : v === "ON" || v === "NORMAL" ? "ONLINE" : v === "OFF" ? "OFFLINE" : v;
       };
       const ACESSO = ["login", "senha", "login2", "senha2"];
       const RE_SENHA = /SENHA|LOGIN|KEY|USUÁRIO|USUARIO|PASSWORD/i;
@@ -1312,7 +1319,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         if (["COB", "COBERTURA"].includes(s)) return ["COBERTURA", true];
         let m = s.match(/^(\d+)\s*°?\s*SS$/);
         if (m) return [`${parseInt(m[1], 10)}SS`, true];
-        m = s.match(/^(\d+)\s*°?\s*(P|PAV|ANDAR|ANADAR)$/);
+        m = s.match(/^(\d+)\s*(?:°|°?\s*(?:P|PAV|ANDAR|ANADAR))$/);
         if (m) return [`${pad(parseInt(m[1], 10))}P`, true];
         return [s, false];
       }
@@ -1360,14 +1367,24 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           const rg = XLSX.utils.decode_range(ws["!ref"]);
           const maxR = rg.e.r + 1,
             maxC = rg.e.c + 1;
+          let hr = 0,
+            sc = 0;
+          // célula mesclada na vertical (ex.: "CATRACA TER 01" ocupando 3 linhas): as linhas de baixo repetem o valor de cima
+          const mescl = {};
+          for (const m of ws["!merges"] || [])
+            for (let rr = m.s.r + 1; rr <= m.e.r; rr++) mescl[XLSX.utils.encode_cell({ r: rr, c: m.s.c })] = XLSX.utils.encode_cell({ r: m.s.r, c: m.s.c });
           const cel = (r, c) => {
-            const x = ws[XLSX.utils.encode_cell({ r: r - 1, c: c - 1 })];
+            const k = XLSX.utils.encode_cell({ r: r - 1, c: c - 1 });
+            const x = ws[hr && r > hr && mescl[k] && !ws[k] ? mescl[k] : k];
             if (!x || x.v === null || x.v === undefined) return "";
             if (x.t === "n") return Number.isInteger(x.v) ? String(x.v) : String(x.w ?? x.v);
             return txt(x.w ?? x.v);
           };
-          let hr = 0,
-            sc = 0;
+          // valor que veio só por estar mesclado com a célula de cima
+          cel.mesclada = (r, c) => {
+            const k = XLSX.utils.encode_cell({ r: r - 1, c: c - 1 });
+            return !!(hr && r > hr && mescl[k] && !ws[k]);
+          };
           for (let r = 1; r <= Math.min(40, maxR) && !hr; r++)
             for (let c = 1; c <= maxC; c++)
               if (cel(r, c).toUpperCase() === "STATUS") {
@@ -1399,7 +1416,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           while (hdr[fim + 1]) fim++;
           const mapa = {};
           for (let c = ini; c <= fim; c++) {
-            const ch = SINONIMOS[hdr[c]];
+            const ch = sinon(sistema, hdr[c]);
             if (!ch) importAlertas.push({ chave: `Coluna não reconhecida|${nomeAba}|${hdr[c]}`, tipo: "Coluna não reconhecida", sis: sistema, texto: `Coluna "${hdr[c]}" da aba ${nomeAba} foi para Observação` });
             mapa[c] = ch || "extra:" + hdr[c];
           }
@@ -1459,7 +1476,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             for (let r = hr - 1; r >= 1 && !tit; r--) for (const c of g) if ((tit = cel(r, c))) break;
             const mapa = {};
             for (const c of g) {
-              const ch = SINONIMOS[hdr[c]];
+              const ch = sinon(sistema, hdr[c]);
               if (!ch) importAlertas.push({ chave: `Coluna não reconhecida|${nomeAba}|${hdr[c]}`, tipo: "Coluna não reconhecida", sis: sistema, texto: `Coluna "${hdr[c]}" da aba ${nomeAba} foi para Observação` });
               mapa[c] = ch || "extra:" + hdr[c];
             }
@@ -1478,16 +1495,38 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         // lê as linhas de uma tabela (mapa: coluna → campo); "fixo" completa campos que vêm do quadro (ex.: nvr)
         function lerLinhas(nomeAba, sistema, cel, hr, maxR, mapa, fixo) {
           const itens = (sistemas[sistema] = sistemas[sistema] || []);
+          const ultCol = {};
+          Object.entries(mapa).forEach(([c, ch]) => (ultCol[ch] = Math.max(ultCol[ch] || 0, +c)));
           for (let r = hr + 1; r <= maxR; r++) {
             const reg = {},
+              alt = {},
               extras = [];
+            // linha que só tem o que veio de célula mesclada (ex.: sobra de um conjunto) não é dispositivo
+            if (cel.mesclada && Object.keys(mapa).every((c) => !cel(r, +c) || cel.mesclada(r, +c))) continue;
             for (const [c, ch] of Object.entries(mapa)) {
               if (ch === "-") continue;
               const v = cel(r, +c);
               if (ch.startsWith("extra:")) {
                 if (v) extras.push(`${ch.slice(6)}: ${v}`);
+              } else if (+c !== ultCol[ch]) {
+                if (v) (alt[ch] = alt[ch] || []).push(v);
               } else reg[ch] = v;
             }
+            // duas colunas com o mesmo nome (ex.: MODELO do conjunto e Modelo do equipamento): vale a da direita;
+            // a outra completa se a da direita estiver vazia, ou vai para a observação ("Modelo do conjunto" quando há coluna EQUIPAMENTO)
+            for (const [ch, vs] of Object.entries(alt)) {
+              const conj = ch === "modelo" && Object.values(mapa).includes("equip");
+              if (!reg[ch] && !conj) reg[ch] = vs.shift();
+              vs.filter((v) => v !== reg[ch]).forEach((v) => extras.push(`${conj ? "Modelo do conjunto" : ROT[ch] || ch}: ${v}`));
+            }
+            // conjunto + equipamento: o tipo é o equipamento (CONTROLADOR, FACIAL ENTRADA…) e o conjunto (CATRACA TER 01) vai junto
+            if (reg.equip) {
+              const conj = reg.tipo || "";
+              reg.tipo = reg.equip;
+              if (!reg.tag || reg.tag === "-") reg.tag = conj ? `${conj} ${reg.equip}` : "";
+              if (conj) extras.unshift(`Conjunto: ${conj}`);
+            }
+            delete reg.equip;
             if (!Object.values(reg).some(Boolean) && !extras.length) continue;
             // só o número do canal preenchido = canal vazio no NVR
             if (!["tipo", "modelo", "tag", "ip", "status"].some((k) => reg[k]) && !extras.length) continue;
@@ -1602,11 +1641,17 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             porId[String(a.id).toUpperCase()] = a;
           });
           const usados = new Set();
+          const ipsAnt = {},
+            ipsNovos = {};
+          ant.forEach((a) => ipValido(a.ip) && (ipsAnt[a.ip] = ipsAnt[a.ip] || []).push(a));
+          itens.forEach((it) => ipValido(it.ip) && (ipsNovos[it.ip] = (ipsNovos[it.ip] || 0) + 1));
           let prox = ant.reduce((m, a) => Math.max(m, +String(a.id).split("-").pop() || 0), 0);
           const cod = CODIGO[sis] || sis;
           out[sis] = itens.map((it) => {
             const pid = it.idPlanilha && porId[String(it.idPlanilha).toUpperCase()];
-            const cand = (pid && !usados.has(pid.id) ? pid : null) || (porChave[chaveItem(sis, it)] || []).find((a) => !usados.has(a.id));
+            // 3ª tentativa: mesmo IP (quando o IP é único dos dois lados) — ex.: TAG que mudou entre uma importação e outra
+            const porIp = () => (ipValido(it.ip) && (ipsNovos[it.ip] || 0) === 1 && (ipsAnt[it.ip] || []).length === 1 && !usados.has(ipsAnt[it.ip][0].id) && semAcento(ipsAnt[it.ip][0].tipo || "") !== "" ? ipsAnt[it.ip][0] : null);
+            const cand = (pid && !usados.has(pid.id) ? pid : null) || (porChave[chaveItem(sis, it)] || []).find((a) => !usados.has(a.id)) || porIp();
             let n = { ...it };
             if (cand) {
               usados.add(cand.id);
