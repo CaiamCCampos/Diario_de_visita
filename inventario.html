@@ -1706,10 +1706,12 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           pavs = {};
         for (const sis of Object.keys(inv)) {
           for (const it of inv[sis].itens || []) {
-            if (it.tag) (tags[it.tag.toUpperCase()] = tags[it.tag.toUpperCase()] || []).push([sis, it]);
+            // "-" = sem TAG; canal vazio não conta como TAG repetida
+            const tg = it.tag && it.tag.trim() !== "-" ? it.tag.trim().toUpperCase() : "";
+            if (tg && it.status !== "VAZIO") (tags[tg] = tags[tg] || []).push([sis, it]);
             if (ipValido(it.ip)) (ips[it.ip] = ips[it.ip] || []).push([sis, it]);
             if (it.ip && it.ip !== "-" && !ipValido(it.ip)) L.push({ chave: `IP inválido|${it.id}`, tipo: "IP inválido", sis, ids: [it.id], tag: it.tag, texto: `IP "${it.ip}"` });
-            if (!it.tag && it.status !== "VAZIO") L.push({ chave: `Dispositivo sem TAG|${it.id}`, tipo: "Dispositivo sem TAG", sis, ids: [it.id], tag: "", texto: `${it.tipo} ${it.ip || ""}`.trim() });
+            if (!tg && it.status !== "VAZIO") L.push({ chave: `Dispositivo sem TAG|${it.id}`, tipo: "Dispositivo sem TAG", sis, ids: [it.id], tag: "", texto: `${it.tipo} ${it.ip || ""}`.trim() });
             if (it.status && !STATUS.includes(it.status)) L.push({ chave: `Status fora da lista|${it.id}`, tipo: "Status fora da lista", sis, ids: [it.id], tag: it.tag, texto: `Status "${it.status}"` });
             if (it.pav && !normPav(it.pav)[1]) (pavs[sis + "|" + it.pav] = pavs[sis + "|" + it.pav] || []).push(it.id);
           }
