@@ -653,6 +653,13 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
   .mbk.on{opacity:1;pointer-events:auto}
   .shell > nav{position:fixed}
 }
+/* vistoria de segurança do SCA */
+.vsq { padding: 10px 0; border-bottom: 1px solid #eee; }
+.vsq:last-child { border-bottom: 0; }
+.vsgal { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.vsft { width: 120px; text-align: center; }
+.vsft img { width: 120px; height: 90px; object-fit: cover; border-radius: 6px; background: #f2f2f2; display: block; margin-bottom: 4px; }
+.vsft .b { margin: 0; width: 100%; }
 
 /* ===================== INVENTÁRIO (estilos próprios desta página) ===================== */
 .painel[data-tela="lista"],.painel[data-tela="importar"],.painel[data-tela="cliente"]{--p:.85}
@@ -1175,6 +1182,9 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         "LOGIN/REMOTO": "login2",
         "SENHA/ACESSO REMOTO": "senha2",
         "SENHA/REMOTO": "senha2",
+        "LOGIN/REMOTA": "login2",
+        "SENHA/REMOTA": "senha2",
+        "LOGIN/ACESSO REMOTO": "login2",
         "VERSÃO DE FIRMWARE": "firmware",
         // tabela com conjunto + equipamento (ex.: SCA: "CATRACA TER 01" → CONTROLADOR / FACIAL ENTRADA / FACIAL SAÍDA)
         EQUIPAMENTO: "equip",
@@ -1500,6 +1510,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           for (let r = hr + 1; r <= maxR; r++) {
             const reg = {},
               alt = {},
+              outrosL = [],
               extras = [];
             // linha que só tem o que veio de célula mesclada (ex.: sobra de um conjunto) não é dispositivo
             if (cel.mesclada && Object.keys(mapa).every((c) => !cel(r, +c) || cel.mesclada(r, +c))) continue;
@@ -1507,7 +1518,9 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
               if (ch === "-") continue;
               const v = cel(r, +c);
               if (ch.startsWith("extra:")) {
-                if (v) extras.push(`${ch.slice(6)}: ${v}`);
+                // coluna de senha/login que o sistema não conhece: vai para os acessos (nunca para a observação, que todos leem)
+                if (v && RE_SENHA.test(ch.slice(6))) v !== "-" && outrosL.push([ch.slice(6), v]);
+                else if (v) extras.push(`${ch.slice(6)}: ${v}`);
               } else if (+c !== ultCol[ch]) {
                 if (v) (alt[ch] = alt[ch] || []).push(v);
               } else reg[ch] = v;
@@ -1553,6 +1566,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             for (const k of ACESSO) it[k] = reg[k] || "";
             it.obs = [reg.obs, fixo.obs, ...extras].filter(Boolean).join("; ");
             if (reg.quadro) it.quadro = reg.quadro;
+            if (outrosL.length) it.outros = outrosL;
             if (reg.id) it.idPlanilha = reg.id;
             if (reg.tipoCatNome && reg.tipoCatNome !== "—") {
               const t = ((S.cat && S.cat.tipos) || []).find((x) => x.sis === sisCat(sistema) && semAcento(x.nome).toUpperCase().trim() === semAcento(reg.tipoCatNome).toUpperCase().trim());
