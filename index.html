@@ -2097,7 +2097,8 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       }
       /* ---- Equipamentos do cliente puxados do Inventário (inventario.html) ----
          tipos marcados "Todos" no inventário ou com até 3 dispositivos: 1 equipamento por dispositivo (nome = TAG, local = pavimento);
-         os demais viram 1 equipamento agrupado por tipo ("Câmeras fixas (80)"). Nada é apagado; puxar de novo só atualiza. */
+         os demais viram 1 equipamento agrupado por tipo ("Câmeras fixas (80)"). Puxar SUBSTITUI a lista: equipamentos criados à mão
+         (ou ligados a dispositivos/tipos que saíram do inventário) são apagados; fica só o que vem do inventário. */
       function planoPuxa(c) {
         const L = invDoCliente(c).filter((d) => d.tipoCat && S.cat.tipos.some((t) => t.id === d.tipoCat));
         const semTipo = invDoCliente(c).length - L.length;
@@ -2105,7 +2106,8 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         L.forEach((d) => (grupos[d.tipoCat] = grupos[d.tipoCat] || []).push(d));
         const eqs = c.eqs || [];
         const novos = [],
-          muda = [];
+          muda = [],
+          usados = new Set();
         for (const [tid, ds] of Object.entries(grupos)) {
           const t = tp(tid);
           // quadros/switches, NVRs e centrais entram sempre um a um (cada um tem nome e situação próprios)
@@ -2114,6 +2116,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             ds.forEach((d) => {
               const ex = eqs.find((e) => e.invId === d.id) || eqs.find((e) => !e.invId && !e.invTipo && e.tipo === tid && semAc(e.nome).trim().toUpperCase() === semAc(d.tag).trim().toUpperCase());
               const alvo = { invId: d.id, tipo: tid, nome: d.tag || d.id, local: d.pav || "" };
+              if (ex) usados.add(ex);
               if (!ex) novos.push(alvo);
               else if (ex.invId !== d.id || ex.nome !== alvo.nome || (!ex.local && alvo.local)) muda.push([ex, alvo]);
             });
@@ -2122,11 +2125,13 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             const pavs = [...new Set(ds.map((d) => d.pav).filter(Boolean))];
             const alvo = { invTipo: tid, tipo: tid, nome, local: pavs.length && pavs.length <= 4 ? pavs.join(", ") : pavs.length ? pavs.length + " pavimentos" : "" };
             const ex = eqs.find((e) => e.invTipo === tid);
+            if (ex) usados.add(ex);
             if (!ex) novos.push(alvo);
             else if (ex.nome !== nome) muda.push([ex, alvo]);
           }
         }
-        return { total: L.length, semTipo, novos, muda };
+        const remove = eqs.filter((e) => !usados.has(e));
+        return { total: L.length, semTipo, novos, muda, remove };
       }
       function vPuxaInv(c) {
         if (!S.invCli[c.id]) invDoCliente(c);
@@ -2138,12 +2143,13 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         const ab = S.puxaAb;
         const lista = (l, f) => l.map(f).join("");
         return `<div class="card"><div class="t" style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center"><span><b class="rd">Inventário</b> <span class="sm">${P.total} dispositivo(s) com tipo do catálogo${P.semTipo ? ` · ${P.semTipo} sem tipo (ligue na aba Catálogo do inventário)` : ""}</span></span>
-  ${P.novos.length || P.muda.length ? `<button class="b s" data-a="puxaVer" style="margin:0">${ab ? "Fechar" : `Puxar do inventário (${P.novos.length} novo(s)${P.muda.length ? ", " + P.muda.length + " a atualizar" : ""})`}</button>` : '<span class="chip ok">em dia com o inventário</span>'}</div>
+  ${P.novos.length || P.muda.length || P.remove.length ? `<button class="b s" data-a="puxaVer" style="margin:0">${ab ? "Fechar" : `Puxar do inventário (${P.novos.length} novo(s)${P.muda.length ? ", " + P.muda.length + " a atualizar" : ""}${P.remove.length ? ", " + P.remove.length + " a apagar" : ""})`}</button>` : '<span class="chip ok">em dia com o inventário</span>'}</div>
   ${
-    ab && (P.novos.length || P.muda.length)
-      ? `<p class="sm" style="margin-top:8px">Tipos com até 3 dispositivos (ou marcados "Todos" no inventário) entram um a um, com a TAG como nome e o pavimento como local. Os outros entram agrupados por tipo. Nada é apagado.</p>
+    ab && (P.novos.length || P.muda.length || P.remove.length)
+      ? `<p class="sm" style="margin-top:8px">A lista de equipamentos é substituída pelo inventário. Tipos com até 3 dispositivos (ou marcados "Todos" no inventário) entram um a um, com a TAG como nome e o pavimento como local. Os outros entram agrupados por tipo. Equipamentos criados à mão aqui, ou que não existem mais no inventário, são apagados.</p>
   ${P.novos.length ? `<b class="sm">Novos</b>${lista(P.novos, (x) => `<div class="sm">+ ${esc(tp(x.tipo).sis)} · ${esc(tp(x.tipo).nome)} — <b>${esc(x.nome)}</b>${x.local ? " · " + esc(x.local) : ""}</div>`)}` : ""}
   ${P.muda.length ? `<b class="sm">Atualizar</b>${lista(P.muda, ([e, x]) => `<div class="sm">~ ${e.nome === x.nome ? `<b>${esc(x.nome)}</b> (passa a ficar ligado ao inventário)` : `${esc(e.nome || "(sem nome)")} → <b>${esc(x.nome)}</b>`}${x.local && !e.local ? " · local " + esc(x.local) : ""}</div>`)}` : ""}
+  ${P.remove.length ? `<b class="sm rd">Apagar</b>${lista(P.remove, (e) => `<div class="sm">− ${esc(tp(e.tipo).sis)} · ${esc(tp(e.tipo).nome)} — <b>${esc(e.nome || "(sem nome)")}</b>${e.local ? " · " + esc(e.local) : ""}${(e.atv || []).length ? " <i>(tem atividades próprias)</i>" : ""}</div>`)}` : ""}
   <button class="b" data-a="puxaInv" style="margin-top:8px">Confirmar</button>`
       : ""
   }</div>`;
@@ -4958,11 +4964,14 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             Object.assign(e, { nome: x.nome, ...(x.invId ? { invId: x.invId } : {}), ...(x.invTipo ? { invTipo: x.invTipo } : {}) });
             if (!e.local && x.local) e.local = x.local;
           });
+          if (P.remove.length && !confirm(`Substituir pelo inventário? ${P.remove.length} equipamento(s) criado(s) à mão ou fora do inventário serão apagados deste cliente.`)) return;
+          const rm = new Set(P.remove);
+          c.eqs = c.eqs.filter((e) => !rm.has(e));
           P.novos.forEach((x) => c.eqs.push({ id: uid(), perfil: 0, ...x }));
           S.puxaAb = false;
           afterChange("cli.x");
-          if (DB.audit) DB.audit("puxou equipamentos do inventário", "clientes", c.id, `${c.unidade} · ${P.novos.length} novo(s), ${P.muda.length} atualizado(s)`);
-          toast(`${P.novos.length} equipamento(s) incluído(s)${P.muda.length ? `, ${P.muda.length} atualizado(s)` : ""}`);
+          if (DB.audit) DB.audit("puxou equipamentos do inventário", "clientes", c.id, `${c.unidade} · ${P.novos.length} novo(s), ${P.muda.length} atualizado(s), ${P.remove.length} apagado(s)${P.remove.length ? ": " + P.remove.map((e) => e.nome || "(sem nome)").slice(0, 20).join(", ") : ""}`);
+          toast(`${P.novos.length} equipamento(s) incluído(s)${P.muda.length ? `, ${P.muda.length} atualizado(s)` : ""}${P.remove.length ? `, ${P.remove.length} apagado(s)` : ""}`);
           render();
         },
         addEq(el) {
