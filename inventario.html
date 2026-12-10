@@ -1958,16 +1958,21 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       }
       const temSenha = (c) => !!(c.login || c.senha || c.login2 || c.senha2 || (c.outros && c.outros.length));
       // todo dispositivo que tem login/senha começa "a confirmar"; some quando alguém confere em campo e marca Senha OK
-      const senhaPend = (sis, it, aces) => temSenha(credDe(sis, it, aces)) && !it.verificado;
+      // canal/posição VAZIO não é dispositivo: fica fora das somas, das senhas a confirmar e da contagem de pendências
+      const ehVazio = (it) => it && it.status === "VAZIO";
+      const senhaPend = (sis, it, aces) => !ehVazio(it) && temSenha(credDe(sis, it, aces)) && !it.verificado;
       // resumo que fica no inventarioMeta (para a lista de clientes não precisar ler todos os dispositivos)
       function resumo(inv, meta, aces) {
-        const r = { total: 0, sistemas: {}, status: {}, alertas: 0, verificados: 0, comSenha: 0, senhasPend: 0 };
+        const r = { total: 0, sistemas: {}, status: {}, alertas: 0, verificados: 0, comSenha: 0, senhasPend: 0, vazios: 0 };
         for (const sis of Object.keys(inv)) {
-          const l = inv[sis].itens || [];
+          const todos = inv[sis].itens || [],
+            l = todos.filter((it) => !ehVazio(it));
+          r.vazios += todos.length - l.length;
           r.sistemas[sis] = l.length;
           r.total += l.length;
-          l.forEach((it) => {
-            r.status[it.status || "-"] = (r.status[it.status || "-"] || 0) + 1;
+          todos.forEach((it) => {
+            r.status[it.status || "-"] = (r.status[it.status || "-"] || 0) + 1; // VAZIO aparece aqui só para informação (não entra no total)
+            if (ehVazio(it)) return;
             if (temSenha(credDe(sis, it, aces))) {
               r.comSenha++;
               if (it.verificado) r.verificados++;
@@ -2261,7 +2266,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       : ""
   }
   <div class="kpis">${Object.entries(r.inv)
-    .map(([s, l]) => `<div class="kpi"><div class="r">${esc(s)}</div><div class="n">${l.length}</div></div>`)
+    .map(([s, l]) => `<div class="kpi"><div class="r">${esc(s)}</div><div class="n">${l.filter((it) => !ehVazio(it)).length}</div></div>`)
     .join("")}<div class="kpi am"><div class="r">Alertas</div><div class="n">${al.filter(alertaAtivo).length}</div></div><div class="kpi red"><div class="r">Senhas a confirmar</div><div class="n">${rs.senhasPend}</div></div></div>
   <label class="k" style="margin-top:8px"><input type="checkbox" data-a="impConf"${I.conferidas ? " checked" : ""}> <span><b>As senhas desta planilha já estão conferidas</b>: entram como confirmadas e não vão para "Senhas a confirmar".</span></label>
   <p class="sm">${I.conferidas ? "As senhas entram como confirmadas por você, com a data de hoje." : `Sem marcar, todo dispositivo com login/senha entra como <b>senha a confirmar</b> e sai dessa lista quando alguém marca <b>Senha OK</b>.${existe ? " Os que já estavam confirmados continuam confirmados se a senha não mudou." : ""}`}</p>
@@ -2286,14 +2291,16 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           alAt = al.filter(alertaAtivo).length;
         const r = resumo(S.inv, m, S.aces);
         const ok = (r.status.ONLINE || 0) + (r.status.OPERANDO || 0),
-          base = r.total - (r.status.VAZIO || 0) - (r.status["-"] || 0),
+          base = r.total - (r.status["-"] || 0),
           disp = base ? Math.round((ok / base) * 1000) / 10 : 0;
-        const nPendAb = (S.pend || []).filter((p) => p.aberta).length;
+        const stDe = new Map();
+        Object.values(S.inv).forEach((d) => (d.itens || []).forEach((i) => stDe.set(i.id, i.status)));
+        const nPendAb = (S.pend || []).filter((p) => p.aberta && !p.desconsiderada && stDe.get(p.dispId) !== "VAZIO").length;
         const nSemCat = al.filter((a) => a.tipo === "Tipo sem catálogo" && alertaAtivo(a)).length;
         const nProbAb = problemas().filter((x) => x.status !== "resolvido").length;
         const nCapCheio = al.filter((a) => (a.tipo === "Acima da capacidade" || a.tipo === "Capacidade máxima atingida" || a.tipo === "Capacidade quase no limite") && alertaAtivo(a)).length;
         const abas = [...SISTEMAS.filter((s) => S.inv[s]), ...Object.keys(S.inv).filter((s) => !SISTEMAS.includes(s))];
-        const tabs = `<div class="tabs">${abas.map((s) => `<button class="${S.aba === s ? "on" : ""}" data-aba="${esc(s)}">${esc(s)} <span class="sm">${(S.inv[s].itens || []).length}</span></button>`).join("")}${pode("inv.acesso") ? `<button class="${S.aba === "senhas" ? "on" : ""}" data-aba="senhas">Senhas a confirmar${r.senhasPend ? ` <span class="chip red">${r.senhasPend}</span>` : ""}</button>` : ""}<button class="${S.aba === "pendencias" ? "on" : ""}" data-aba="pendencias">Pendências${nPendAb ? ` <span class="chip red">${nPendAb}</span>` : ""}</button><button class="${S.aba === "problemas" ? "on" : ""}" data-aba="problemas">Problemas${nProbAb ? ` <span class="chip red">${nProbAb}</span>` : ""}</button><button class="${S.aba === "capacidade" ? "on" : ""}" data-aba="capacidade">Capacidade${nCapCheio ? ` <span class="chip red">${nCapCheio}</span>` : ""}</button><button class="${S.aba === "alertas" ? "on" : ""}" data-aba="alertas">Alertas${alAt ? ` <span class="chip am">${alAt}</span>` : ""}</button><button class="${S.aba === "catalogo" ? "on" : ""}" data-aba="catalogo">Catálogo${nSemCat ? ` <span class="chip red">${nSemCat}</span>` : ""}</button><button class="${S.aba === "legenda" ? "on" : ""}" data-aba="legenda">Legenda</button></div>`;
+        const tabs = `<div class="tabs">${abas.map((s) => `<button class="${S.aba === s ? "on" : ""}" data-aba="${esc(s)}">${esc(s)} <span class="sm">${(S.inv[s].itens || []).filter((it) => !ehVazio(it)).length}</span></button>`).join("")}${pode("inv.acesso") ? `<button class="${S.aba === "senhas" ? "on" : ""}" data-aba="senhas">Senhas a confirmar${r.senhasPend ? ` <span class="chip red">${r.senhasPend}</span>` : ""}</button>` : ""}<button class="${S.aba === "pendencias" ? "on" : ""}" data-aba="pendencias">Pendências${nPendAb ? ` <span class="chip red">${nPendAb}</span>` : ""}</button><button class="${S.aba === "problemas" ? "on" : ""}" data-aba="problemas">Problemas${nProbAb ? ` <span class="chip red">${nProbAb}</span>` : ""}</button><button class="${S.aba === "capacidade" ? "on" : ""}" data-aba="capacidade">Capacidade${nCapCheio ? ` <span class="chip red">${nCapCheio}</span>` : ""}</button><button class="${S.aba === "alertas" ? "on" : ""}" data-aba="alertas">Alertas${alAt ? ` <span class="chip am">${alAt}</span>` : ""}</button><button class="${S.aba === "catalogo" ? "on" : ""}" data-aba="catalogo">Catálogo${nSemCat ? ` <span class="chip red">${nSemCat}</span>` : ""}</button><button class="${S.aba === "legenda" ? "on" : ""}" data-aba="legenda">Legenda</button></div>`;
         const corpo = S.aba === "problemas" ? vProblemas() : S.aba === "capacidade" ? vCapacidade() : S.aba === "pendencias" ? vPend() : S.aba === "catalogo" ? vCatInv() : S.aba === "senhas" && pode("inv.acesso") ? vSenhas() : S.aba === "alertas" ? vAlertas(al) : S.aba === "legenda" ? vLegenda() : S.inv[S.aba] ? vSistema(S.aba) : "";
         return `<div class="card cinl"><button class="b o s" data-v="lista" style="margin:0">← Inventários</button><h3>${esc(cli.unidade)}</h3><div class="cacts">${cli.mp ? `<span class="chip">${esc(cli.mp)}</span>` : ""}<span class="chip">v${(m && m.versao) || 1}</span>
   ${pode("inv.novo") ? `<button class="b s" data-a="novoItem" data-sis="${esc(S.inv[S.aba] ? S.aba : "")}">+ Adicionar dispositivo</button><button class="b o s" data-a="criaCat" data-id="${esc(S.cliId)}">+ Pelo catálogo</button>` : ""}${pode("inv.acesso") ? '<button class="b o s" data-a="exporta">Exportar planilha</button>' : ""}<button class="b o s" data-a="exportaSem">Exportar sem senhas</button>${pode("inv.importar") ? `<button class="b o s" data-a="impCli" data-id="${esc(S.cliId)}">Atualizar com planilha</button><button class="b o s" data-a="excluiInv">Excluir inventário</button>` : ""}</div>
@@ -2429,7 +2436,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
   <div><label>Pavimento</label><select data-f="fPav"><option value="">Todos</option>${pavs.map((p) => `<option${p === S.fPav ? " selected" : ""}>${esc(p)}</option>`).join("")}</select></div>
   <div><label>Status</label><select data-f="fSt"><option value="">Todos</option>${STATUS.map((p) => `<option${p === S.fSt ? " selected" : ""}>${p}</option>`).join("")}</select></div>
   <div><label class="k" style="margin:0 0 4px"><input type="checkbox" data-f="fAl"${S.fAl ? " checked" : ""}> Só com alerta</label><label class="k" style="margin:0 0 6px"><input type="checkbox" data-f="fSp"${S.fSp ? " checked" : ""}> Só senha a confirmar</label></div></div>
-  <div class="top"><span class="sm">${n} de ${itens.length} ${n === 1 ? "dispositivo" : "dispositivos"}</span>${pode("inv.novo") ? `<button class="b s" data-a="novoItem" data-sis="${esc(sis)}" style="margin:0">+ Adicionar dispositivo</button>` : ""}</div>
+  <div class="top"><span class="sm">${l.filter((it) => !ehVazio(it)).length} de ${itens.filter((it) => !ehVazio(it)).length} ${itens.filter((it) => !ehVazio(it)).length === 1 ? "dispositivo" : "dispositivos"}${l.some(ehVazio) ? ` · ${l.filter(ehVazio).length} vazio(s) na lista, fora da conta` : ""}</span>${pode("inv.novo") ? `<button class="b s" data-a="novoItem" data-sis="${esc(sis)}" style="margin:0">+ Adicionar dispositivo</button>` : ""}</div>
   <div class="tblw"><table class="tbl"><thead><tr>${cols.map((k) => `<th>${esc(ROT[k])}</th>`).join("")}<th>Senha</th></tr></thead><tbody>${linhas || `<tr><td colspan="${cols.length + 1}" class="sm">Nada encontrado.</td></tr>`}</tbody></table></div>
   ${n > S.lim ? `<button class="b o mais" data-a="mais">Mostrar mais (${n - S.lim} restantes)</button>` : ""}`;
       }

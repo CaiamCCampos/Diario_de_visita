@@ -2110,8 +2110,10 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
          os demais viram 1 equipamento agrupado por tipo ("Câmeras fixas (80)"). Puxar SUBSTITUI a lista: equipamentos criados à mão
          (ou ligados a dispositivos/tipos que saíram do inventário) são apagados; fica só o que vem do inventário. */
       function planoPuxa(c) {
-        const L = invDoCliente(c).filter((d) => d.tipoCat && S.cat.tipos.some((t) => t.id === d.tipoCat));
-        const semTipo = invDoCliente(c).length - L.length;
+        // canal/posição VAZIO não é equipamento: não entra nem na contagem dos grupos
+        const todos = invDoCliente(c).filter((d) => d.status !== "VAZIO");
+        const L = todos.filter((d) => d.tipoCat && S.cat.tipos.some((t) => t.id === d.tipoCat));
+        const semTipo = todos.length - L.length;
         const grupos = {};
         L.forEach((d) => (grupos[d.tipoCat] = grupos[d.tipoCat] || []).push(d));
         const eqs = c.eqs || [];

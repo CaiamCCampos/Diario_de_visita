@@ -140,17 +140,21 @@ async function inventario(fs, cli) {
 function contaStatus(itens) {
   const st = {};
   itens.forEach((i) => (st[i.status || "SEM STATUS"] = (st[i.status || "SEM STATUS"] || 0) + 1));
+  // VAZIO (canal/posição sem equipamento) não é dispositivo: fica fora do total
+  const total = itens.length - (st.VAZIO || 0);
   const ok = (st.ONLINE || 0) + (st.OPERANDO || 0),
-    base = itens.length - (st.VAZIO || 0) - (st["SEM STATUS"] || 0);
-  return { total: itens.length, porStatus: st, online: ok, falha: st.FALHA || 0, offline: st.OFFLINE || 0, disponibilidade_pct: pct(ok, base), base_disponibilidade: base };
+    base = total - (st["SEM STATUS"] || 0);
+  return { total, vazios: st.VAZIO || 0, porStatus: st, online: ok, falha: st.FALHA || 0, offline: st.OFFLINE || 0, disponibilidade_pct: pct(ok, base), base_disponibilidade: base };
 }
 
 const filtraSis = (docs, sistema) => (sistema ? docs.filter((d) => norm(d.sistema) === norm(sistema) || norm(d.sistema).startsWith(norm(sistema))) : docs);
 
 async function pendAbertas(fs, cli) {
   const f = { clienteId: cli.id, aberta: true };
-  // desconsideradas (dispositivo marcado VAZIO no inventário) não contam como abertas
-  return (await fs.lista("pendencias", f)).filter((p) => !p.desconsiderada).sort((a, b) => String(a.criada || "").localeCompare(String(b.criada || "")));
+  // desconsideradas e as de dispositivo marcado VAZIO no inventário não contam como abertas
+  const [L, docs] = await Promise.all([fs.lista("pendencias", f), inventario(fs, cli)]);
+  const vazio = new Set(docs.flatMap((d) => d.itens).filter((i) => i.status === "VAZIO").map((i) => i.id));
+  return L.filter((p) => !p.desconsiderada && !(p.dispId && vazio.has(p.dispId))).sort((a, b) => String(a.criada || "").localeCompare(String(b.criada || "")));
 }
 
 /* ---------------- ferramentas ---------------- */
@@ -165,9 +169,11 @@ const FERRAMENTAS = [
         const r = c.meta && c.meta.resumo;
         if (!r) return { cliente: c.nome, mp: c.mp, inventario: "sem inventário" };
         const st = r.status || {};
+        // resumo novo (com "vazios") já tira os VAZIO do total; o antigo ainda os contava
+        const total = "vazios" in r ? r.total || 0 : (r.total || 0) - (st.VAZIO || 0);
         const ok = (st.ONLINE || 0) + (st.OPERANDO || 0),
-          base = (r.total || 0) - (st.VAZIO || 0) - (st["-"] || 0);
-        return { cliente: c.nome, mp: c.mp, dispositivos: r.total, sistemas: r.sistemas, online: ok, falha: st.FALHA || 0, offline: st.OFFLINE || 0, disponibilidade_pct: pct(ok, base), senhas_a_confirmar: r.senhasPend, atualizado_em: c.meta.atualizadoEm || "" };
+          base = total - (st["-"] || 0);
+        return { cliente: c.nome, mp: c.mp, dispositivos: total, sistemas: r.sistemas, online: ok, falha: st.FALHA || 0, offline: st.OFFLINE || 0, disponibilidade_pct: pct(ok, base), senhas_a_confirmar: r.senhasPend, atualizado_em: c.meta.atualizadoEm || "" };
       });
     },
   },
@@ -188,7 +194,7 @@ const FERRAMENTAS = [
         pendencias_abertas: pend.length,
         pendencias_abertas_ha_mais_de_30_dias: pend.filter((p) => dias(p.criada) > 30).length,
         atualizado_em: docs.map((d) => d.atualizadoEm).sort().pop(),
-        observacao: "Disponibilidade = (ONLINE + OPERANDO) ÷ dispositivos com status (sem contar VAZIO e sem status).",
+        observacao: "VAZIO não conta como dispositivo. Disponibilidade = (ONLINE + OPERANDO) ÷ dispositivos com status.",
       };
     },
   },
