@@ -5683,7 +5683,10 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         const srv = L.filter(ehSrv);
         if (!srv.length) return null;
         const s = srv[0],
-          det = (s.detalhes || []).map(([k, v]) => [String(k || "").trim(), String(v ?? "").trim()]).filter(([k, v]) => k && v && v !== "-");
+          det = (s.detalhes || [])
+            .map((x) => (Array.isArray(x) ? x : (x && x.a) || [])) // no banco, pares [campo, valor] ficam guardados como {a: [campo, valor]}
+            .map(([k, v]) => [String(k || "").trim(), String(v ?? "").trim()])
+            .filter(([k, v]) => k && v && v !== "-");
         const ach = (re) => det.find(([k]) => re.test(semAc(k).toUpperCase()));
         const sim = (v) => /^(SIM|S|ATIVO|ATIVADO|HABILITADO|INSTALADO|OK|ON)\b/.test(semAc(v).toUpperCase());
         const nao = (v) => /^(NAO|N|DESATIVADO|DESABILITADO|INATIVO|OFF)\b/.test(semAc(v).toUpperCase());
