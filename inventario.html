@@ -4442,7 +4442,9 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         const al = calcAlertas(S.inv, m),
           alAt = al.filter(alertaAtivo),
           r = resumo(S.inv, m, S.aces);
-        const pend = (S.pend || []).filter((p) => !p.desconsiderada);
+        // VAZIO (canal/posição sem equipamento) não conta: nem como dispositivo, nem nas senhas, nem nas pendências
+        const idsVazio = new Set(Object.values(S.inv).flatMap((d) => (d.itens || []).filter((i) => i.status === "VAZIO").map((i) => i.id)));
+        const pend = (S.pend || []).filter((p) => !p.desconsiderada && !(p.dispId && idsVazio.has(p.dispId)));
         const usaQuadro = quadrosDe(S.inv).length > 0 || Object.values(S.inv).some((d) => (d.itens || []).some((i) => i.quadro));
         // colunas de cada aba de sistema (o painel usa as mesmas letras nas fórmulas)
         const colsSis = (sis) => [
@@ -4608,7 +4610,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           for (let cc = 1; cc <= 16; cc++) P.getCell(lin, cc).border = { bottom: { style: "thin", color: { argb: "FFE3E3E3" } } };
         });
         const ok = (r.status.ONLINE || 0) + (r.status.OPERANDO || 0),
-          base = r.total - (r.status.VAZIO || 0) - (r.status["-"] || 0);
+          base = r.total - (r.status["-"] || 0); // r.total já vem sem os VAZIO
         const pendAb = pend.filter((p) => p.aberta).length;
         const R = 14 + 4 * 16 + 2, // linha da faixa "Resumo por sistema"
           TL = R + 2 + sists.length; // linha do total do resumo
@@ -4628,14 +4630,14 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         P.getRow(13).height = 34;
         // dados dos gráficos
         const porSis = sists.map((s) => {
-          const l = S.inv[s].itens || [];
+          const l = (S.inv[s].itens || []).filter((i) => i.status !== "VAZIO");
           const c = (f) => l.filter(f).length;
           return {
             s,
             ok: c((i) => ["ONLINE", "OPERANDO"].includes(i.status)),
             ver: c((i) => i.status === "FALHA"), // amarelo: falha
             falha: c((i) => i.status === "OFFLINE"), // vermelho: offline
-            vazio: c((i) => i.status === "VAZIO"),
+            vazio: 0,
             total: l.length,
             conf: c((i) => i.verificado && temSenha(credDe(s, i, S.aces))),
             aconf: c((i) => senhaPend(s, i, S.aces)),
@@ -4651,10 +4653,10 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           meses.push([d.toLocaleDateString("pt-BR", { month: "short", year: "2-digit" }).replace(". de ", "/").replace(" de ", "/"), pend.filter((p) => String(p.criada || "").startsWith(ym)).length, pend.filter((p) => String(p.concluidaEm || "").startsWith(ym)).length]);
         }
         const pavCont = {};
-        sists.forEach((s) => (S.inv[s].itens || []).forEach((i) => i.pav && (pavCont[i.pav] = (pavCont[i.pav] || 0) + 1)));
+        sists.forEach((s) => (S.inv[s].itens || []).forEach((i) => i.pav && i.status !== "VAZIO" && (pavCont[i.pav] = (pavCont[i.pav] || 0) + 1)));
         const pavs = Object.keys(pavCont).sort(cmpPav);
         const tiposCont = {};
-        sists.forEach((s) => (S.inv[s].itens || []).forEach((i) => {
+        sists.forEach((s) => (S.inv[s].itens || []).filter((i) => i.status !== "VAZIO").forEach((i) => {
           const tc = tipoCat(tipoCatDe(s, i));
           const k = `${s} · ${tc ? tc.nome : i.tipo}`;
           tiposCont[k] = (tiposCont[k] || 0) + 1;
@@ -4662,12 +4664,12 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         const topTipos = Object.entries(tiposCont).sort((a, b) => b[1] - a[1]).slice(0, 10);
         const alTipos = [...new Set(alAt.map((a) => a.tipo))];
         const imgs = [
-          grafico({ titulo: "Status por sistema (% dos dispositivos)", horiz: true, pct: true, cats: porSis.map((x) => x.s), series: [{ nome: "Online / Operando", cor: GCOR.ok, vals: porSis.map((x) => x.ok) }, { nome: "Falha", cor: GCOR.ver, vals: porSis.map((x) => x.ver) }, { nome: "Offline", cor: GCOR.falha, vals: porSis.map((x) => x.falha) }, { nome: "Vazio", cor: GCOR.vazio, vals: porSis.map((x) => x.vazio) }] }),
+          grafico({ titulo: "Status por sistema (% dos dispositivos)", horiz: true, pct: true, cats: porSis.map((x) => x.s), series: [{ nome: "Online / Operando", cor: GCOR.ok, vals: porSis.map((x) => x.ok) }, { nome: "Falha", cor: GCOR.ver, vals: porSis.map((x) => x.ver) }, { nome: "Offline", cor: GCOR.falha, vals: porSis.map((x) => x.falha) }] }),
           rosca("Situação dos dispositivos", [
             { nome: "Online / Operando", cor: GCOR.ok, val: ok },
             { nome: "Falha", cor: GCOR.ver, val: r.status.FALHA || 0 },
             { nome: "Offline", cor: GCOR.falha, val: r.status.OFFLINE || 0 },
-            { nome: "Vazio / sem status", cor: GCOR.vazio, val: (r.status.VAZIO || 0) + (r.status["-"] || 0) },
+            { nome: "Sem status", cor: GCOR.vazio, val: r.status["-"] || 0 },
           ]),
           grafico({ titulo: "Senhas confirmadas x a confirmar", horiz: true, empilhado: true, rotulos: true, cats: porSis.filter((x) => x.conf + x.aconf).map((x) => x.s), series: [{ nome: "Confirmadas", cor: GCOR.ok, vals: porSis.filter((x) => x.conf + x.aconf).map((x) => x.conf) }, { nome: "A confirmar", cor: GCOR.falha, vals: porSis.filter((x) => x.conf + x.aconf).map((x) => x.aconf) }] }),
           grafico({ titulo: "Pendências abertas x concluídas (últimos 6 meses)", rotulos: true, cats: meses.map((x) => x[0]), series: [{ nome: "Abertas", cor: GCOR.falha, vals: meses.map((x) => x[1]) }, { nome: "Concluídas", cor: GCOR.ok, vals: meses.map((x) => x[2]) }] }),
@@ -4699,7 +4701,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             ? [null, ...["C", "E", "G", "I", "K", "M"].map((cl) => `SUM(${cl}${R + 2}:${cl}${lin - 1})`), `IFERROR(E${lin}/(E${lin}+G${lin}+I${lin}),0)`]
             : [
                 null,
-                `COUNTA(${aba(s_)}!$A$10:$A$${FIMF})`,
+                `COUNTA(${aba(s_)}!$A$10:$A$${FIMF})-COUNTIF(${faixaSt},"VAZIO")`,
                 `COUNTIF(${faixaSt},"ONLINE")+COUNTIF(${faixaSt},"OPERANDO")`,
                 `COUNTIF(${faixaSt},"FALHA")`,
                 `COUNTIF(${faixaSt},"OFFLINE")`,
@@ -4720,7 +4722,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             }
           });
         });
-        P.getCell(R + 4 + porSis.length, 1).value = "Disponibilidade = Online/Operando ÷ (online + falha + offline). Quadros e resumo são fórmulas: mudam se você alterar status ou pendências nas abas. Os gráficos são imagens com a situação do momento da exportação.";
+        P.getCell(R + 4 + porSis.length, 1).value = "Canais/posições VAZIO não contam como dispositivo (nem nas senhas e pendências). Disponibilidade = Online/Operando ÷ (online + falha + offline). Quadros e resumo são fórmulas: mudam se você alterar status ou pendências nas abas. Os gráficos são imagens com a situação do momento da exportação.";
         P.getCell(R + 4 + porSis.length, 1).font = xFont({ size: 9, italic: true, color: "7F7F7F" });
 
         /* ---------- abas por sistema ---------- */
@@ -4745,7 +4747,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           const st = colL(ci.status),
             fim = 10 + Math.max(itens.length, 1) - 1;
           const cnt = (f) => itens.filter(f).length;
-          quadro(W, 6, 1, "Dispositivos", { formula: `COUNTA(A10:A${fim})`, result: itens.length }, "F2F2F2", XC.grafite, "0");
+          quadro(W, 6, 1, "Dispositivos", { formula: `COUNTA(A10:A${fim})-COUNTIF(${st}10:${st}${fim},"VAZIO")`, result: cnt((i) => i.status !== "VAZIO") }, "F2F2F2", XC.grafite, "0");
           quadro(W, 6, 2, "Online / Operando", { formula: `COUNTIF(${st}10:${st}${fim},"ONLINE")+COUNTIF(${st}10:${st}${fim},"OPERANDO")`, result: cnt((i) => ["ONLINE", "OPERANDO"].includes(i.status)) }, ...XC.ok, "0");
           quadro(W, 6, 3, "Falha", { formula: `COUNTIF(${st}10:${st}${fim},"FALHA")`, result: cnt((i) => i.status === "FALHA") }, ...XC.ver, "0");
           quadro(W, 6, 4, "Offline", { formula: `COUNTIF(${st}10:${st}${fim},"OFFLINE")`, result: cnt((i) => i.status === "OFFLINE") }, ...XC.falha, "0");
