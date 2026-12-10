@@ -650,6 +650,13 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
   .mbk.on{opacity:1;pointer-events:auto}
   .shell > nav{position:fixed}
 }
+/* vistoria de segurança do SCA */
+.vsq { padding: 10px 0; border-bottom: 1px solid #eee; }
+.vsq:last-child { border-bottom: 0; }
+.vsgal { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.vsft { width: 120px; text-align: center; }
+.vsft img { width: 120px; height: 90px; object-fit: cover; border-radius: 6px; background: #f2f2f2; display: block; margin-bottom: 4px; }
+.vsft .b { margin: 0; width: 100%; }
 </style>
   </head>
   <body>
@@ -882,19 +889,19 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             return uid();
           },
           async get(c, id) {
-            if (c === SIMARQ || c === SDGRANDE) return (await arq("readonly", (s) => s.get(id))) || null;
+            if (c === SIMARQ || c === SDGRANDE || c === VSARQ) return (await arq("readonly", (s) => s.get(id))) || null;
             const d = read(c)[id];
             return d ? clone(d) : null;
           },
           async set(c, id, data) {
-            if (c === SIMARQ || c === SDGRANDE) return arq("readwrite", (s) => s.put(clone(data), id));
+            if (c === SIMARQ || c === SDGRANDE || c === VSARQ) return arq("readwrite", (s) => s.put(clone(data), id));
             const o = read(c);
             o[id] = clone(data);
             write(c, o);
             notify(c);
           },
           async del(c, id) {
-            if (c === SIMARQ || c === SDGRANDE) return arq("readwrite", (s) => s.delete(id));
+            if (c === SIMARQ || c === SDGRANDE || c === VSARQ) return arq("readwrite", (s) => s.delete(id));
             const o = read(c);
             delete o[id];
             write(c, o);
@@ -1075,7 +1082,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       }
 
       /* ---- auditoria: registra exclusões, mudanças de usuário e encerramento de visitas (quem, o quê, quando) ---- */
-      const AUD_DEL = ["clientes", "visitas", "pendencias", "usuarios", "equipes", "simulados", "sdaiEnsaios", "autorizacoes", "catalogo"];
+      const AUD_DEL = ["clientes", "visitas", "pendencias", "usuarios", "equipes", "simulados", "sdaiEnsaios", "autorizacoes", "catalogo", "scaVistorias"];
       function auditaDB() {
         const set0 = DB.set.bind(DB),
           del0 = DB.del.bind(DB),
@@ -1330,7 +1337,8 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
    4b. PERFIS E PERMISSÕES (um lugar só decide o que cada perfil pode)
    ================================================================== */
       const SIMARQ = "simuladoArquivos", // arquivos dos simulados guardados
-        SDGRANDE = "sdaiArquivos"; // modelo do Word e fotos do simulado em andamento (coleções tratadas à parte no modo local)
+        SDGRANDE = "sdaiArquivos", // modelo do Word e fotos do simulado em andamento (coleções tratadas à parte no modo local)
+        VSARQ = "scaArquivos"; // fotos da vistoria de segurança do SCA
       const PAPEIS = { admin: "Administrador", supervisor: "Supervisor", tecnico: "Técnico" };
       const PERM = {
         admin: ["*"],
@@ -2026,6 +2034,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
               ["visitas", "Visitas" + (S.hist ? ` (${S.hist.length})` : "")],
               ["pendencias", "Pendências" + (S.pc ? ` (${S.pc.filter((p) => p.aberta).length})` : "")],
               ["concluidas", "Concluídas" + (S.pc ? ` (${S.pc.filter((p) => !p.aberta).length})` : "")],
+              ["vistoria", "Vistoria SCA"],
               ...(pode("cliente.editar") ? [["acesso", "Exceções"]] : []),
             ];
         let topo = "";
@@ -2052,6 +2061,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         }
         else if (S.tab === "visitas" && !exc) h += vCliVisitas();
         else if (S.tab === "acesso" && !exc) h += vCliAcesso();
+        else if (S.tab === "vistoria" && !exc) h += vCliVistoria();
         else h += vCliPend(S.tab === "concluidas" ? "concluidas" : "abertas");
         h += "</div>";
         return h;
@@ -3215,6 +3225,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         jspdf: "vendor/jspdf-4.2.1.umd.min.js",
         autotable: "vendor/jspdf-autotable-5.0.9.min.js",
         mammoth: "vendor/mammoth-1.13.0.browser.min.js",
+        jszip: "vendor/jszip-3.10.1.min.js",
       };
       const libP = {};
       const lib = (k) =>
@@ -3994,6 +4005,12 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         } else if (root === "eq") {
           const e = S.eq[+p.split(".")[1]];
           later("eq:" + e.id, () => gravar("equipes", e.id, e));
+        } else if (root === "vs") {
+          const v = S.vs;
+          if (!v || v.status === "concluida") return;
+          v.atualizadoEm = Date.now();
+          v.atualizadoPor = (S.me && S.me.nome) || "";
+          later("vs:" + v.id, () => gravar("scaVistorias", v.id, v));
         } else if (root === "pc") {
           const o = S.pc[+p.split(".")[1]];
           later("pc:" + o.id, () => commitPend(o), 900);
@@ -4166,6 +4183,12 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         true,
       );
       document.addEventListener("change", (e) => {
+        if (e.target.dataset && e.target.dataset.vsfoto !== undefined) {
+          const fs = Array.from(e.target.files || []);
+          e.target.value = "";
+          vsFotoAdd(e.target.dataset.vsfoto, fs);
+          return;
+        }
         if (e.target.dataset && e.target.dataset.selinv !== undefined) {
           const v = S.visit,
             id = e.target.dataset.selinv;
@@ -4342,6 +4365,8 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         S.vf = { d: "", m: "", a: "" };
         S.hist = null;
         S.pc = null;
+        S.vsL = null;
+        S.vs = null;
         go("cliente");
         try {
           await loadClientData(id);
@@ -5583,6 +5608,734 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         }
         const f = A[b.dataset.a];
         if (f) f(b);
+      });
+
+      /* ==================================================================
+   10b. VISTORIA DE SEGURANÇA DO SCA (Relatório de Vistoria de Segurança Cibernética e Infraestrutura)
+   scaVistorias: uma por vistoria (status "andamento" ou "concluida"); a última concluída é a base da próxima
+                 (fabricante/sistema, endereço, foto do prédio e as respostas que não mudaram).
+   scaArquivos:  fotos (base64, uma por documento).
+   O Word sai do modelo modelos/vistoria_sca_base.docx (documento da Controller), preenchido aqui.
+   ================================================================== */
+      const VS_SN = ["Sim", "Não"];
+      const VQ = [
+        { sec: "2. Descrição do sistema" },
+        { k: "sistema", n: "2.1", t: "Fabricante/Tipo de Sistema", m: "Fabricante/Tipo de Sistema", ph: "Ex.: Invenzi / W-Access, Tyco / C-Cure, Honeywell / EBI" },
+        { k: "qtdSrv", n: "2.2", t: "Quantidade de servidores", m: "Quantidade de Servidores", ph: "Ex.: 1 servidor; 2 servidores (aplicação e backup); 2 servidores em hot standby" },
+        { k: "espec", n: "2.3", t: "Especificação do servidor", m: "Especificação do Servidor", ph: "Fabricante e modelo (também se for desktop). Dell, Lenovo ou HP: incluir o Service Tag", rows: 3 },
+        { k: "so", n: "2.4", t: "Versão do sistema operacional do servidor", m: "Versão do Sistema Operacional", ph: "Ex.: Windows Server 2019 Standard" },
+        { k: "fotosSrv", n: "2.5", t: "Fotos do servidor e condições do seu ambiente", m: "Fotos do servidor", foto: true, soFoto: true },
+        { sec: "3. Estrutura" },
+        { k: "rede", n: "3.1", t: "O servidor e demais itens do sistema estão na rede corporativa do cliente ou em uma rede apartada e exclusiva para o sistema?", m: "O Servidor e demais itens do sistema estão na rede", op: ["Rede apartada e exclusiva para o sistema", "Rede corporativa do cliente"] },
+        { k: "gestao", n: "3.2", t: "A gestão da rede é de responsabilidade da Controller ou de uma empresa de TI contratada pelo cliente?", m: "A gestão da rede", op: ["Controller", "Empresa de TI contratada pelo cliente"] },
+        { k: "compart", n: "3.3", t: "O servidor compartilha a rede com outros sistemas (CFTV, Automação etc.)? Se sim, está em uma VLAN exclusiva?", m: "O Servidor compartilha a rede", op: ["Não", "Sim, em VLAN exclusiva", "Sim, sem VLAN exclusiva"] },
+        { k: "switch", n: "3.4", t: "O servidor está conectado a um switch simples ou gerenciável?", m: "O Servidor está conectado à um switch", op: ["Switch gerenciável", "Switch simples (não gerenciável)"] },
+        { k: "internet", n: "3.5", t: "O servidor está conectado à internet?", m: "O Servidor está conectado à internet", op: VS_SN },
+        { k: "antivirus", n: "3.6", t: "O servidor possui antivírus? Se sim, especificações técnicas e evidências (fotos, prints, validade das licenças)", m: "O Servidor possui antivírus", op: VS_SN, foto: true, ph: "Qual antivírus, versão e validade da licença" },
+        { k: "firewall", n: "3.7", t: "O servidor possui firewall? Se sim, especificações técnicas e evidências (fotos, prints, validade das licenças)", m: "O Servidor possui Firewall", op: VS_SN, foto: true, ph: "Qual firewall, versão e validade da licença" },
+        { k: "usb", n: "3.8", t: "O servidor e demais máquinas que operam na mesma rede possuem bloqueio de portas USB?", m: "O servidor e demais máquinas que operam na mesma rede", op: VS_SN },
+        { k: "remoto", n: "3.9", t: "Existe alguma ferramenta de acesso remoto instalada? Se sim, permanece em execução o tempo todo?", m: "Existem alguma ferramenta de acesso remoto", op: ["Não", "Sim, em execução o tempo todo", "Sim, aberta só quando necessário"], ph: "Qual ferramenta (ex.: AnyDesk, TeamViewer)" },
+        { sec: "4. Rotinas de manutenção" },
+        { k: "suporte", n: "4.1", t: "Caso o servidor seja de marca, está com suporte do fabricante ativo?", m: "Caso o servidor seja de marca", op: ["Sim", "Não", "Não se aplica (servidor sem marca)"], ph: "Ex.: ProSupport da Dell, válido até 12/2027" },
+        { k: "anos", n: "4.2", t: "Servidor está em operação há quantos anos?", m: "Servidor está em operação há quantos anos", ano: true },
+        { k: "backup", n: "4.3", t: "Existe rotina de backup do banco de dados?", m: "Existe rotina de backup do banco de dados", op: VS_SN },
+        { k: "bkPer", n: "4.4.1", t: "Com qual periodicidade?", m: "Com qual periodicidade", op: ["Diária", "Semanal", "Quinzenal", "Mensal"], bk: true },
+        { k: "bkModo", n: "4.4.2", t: "O backup é feito manualmente ou automaticamente?", m: "O backup é feito manualmente ou automaticamente", op: ["Automaticamente", "Manualmente"], bk: true },
+        { k: "bkOnde", n: "4.4.3", t: "Onde o backup é armazenado?", m: "Onde o backup é armazenado", op: ["No próprio servidor", "Em HD externo", "Em NAS", "Na nuvem"], bk: true, ph: "Ex.: partição BACKUP (F:) do próprio servidor" },
+        { k: "bkResp", n: "4.4.4", t: "O armazenamento do backup é de responsabilidade do cliente ou da Controller?", m: "O armazenamento do backup é de responsabilidade", op: ["Cliente", "Controller"], bk: true },
+        { k: "reserva", n: "4.4.5", t: "Existe um servidor reserva? Se sim, físico ou virtual?", m: "Existe um servidor reserva", op: ["Não", "Sim, físico", "Sim, virtual"] },
+        { k: "nobreak", n: "4.4.6", t: "O servidor e demais itens do sistema estão em rede estabilizada (nobreak)?", m: "O servidor e demais itens do sistema estão em rede estabilizada", op: VS_SN },
+      ];
+      const VQK = VQ.filter((q) => q.k);
+      const VS_NA_BK = "Não se aplica (não há rotina de backup).";
+      // texto que vai para o Word
+      function vsTexto(v, q) {
+        const r = (v.r && v.r[q.k]) || {};
+        if (q.bk && ((v.r || {}).backup || {}).op === "Não") return VS_NA_BK;
+        if (q.ano) {
+          const ano = +r.ano,
+            ref = +(v.data || hoje()).slice(0, 4);
+          let b = "";
+          if (ano > 1980 && ano <= ref) {
+            const n = ref - ano;
+            b = n < 1 ? `Menos de 1 ano (em operação desde ${ano})` : `${n} ano${n > 1 ? "s" : ""} (em operação desde ${ano})`;
+          }
+          const tx = (r.tx || "").trim();
+          return [b, b && tx ? tx.charAt(0).toUpperCase() + tx.slice(1) : tx].filter(Boolean).join(". ");
+        }
+        const tx = (r.tx || "").trim();
+        return [r.op || "", r.op && tx ? tx.charAt(0).toUpperCase() + tx.slice(1) : tx].filter(Boolean).join(". ");
+      }
+      const vsFotos = (v, k) => ((v.fotos || {})[k] || []).filter((f) => f && f.id);
+      const vsPodeExcluir = (v) => pode("cliente.editar") || (v.status !== "concluida" && v.autorId === (S.user || {}).uid);
+      const vsTel = () => {
+        try {
+          return localStorage.getItem("vs-tel:" + ((S.user || {}).uid || "")) || "";
+        } catch (e) {
+          return "";
+        }
+      };
+
+      /* ---- dados do servidor que já estão no inventário (bloco SERVIDOR da planilha do SCA) ---- */
+      function vsDoInventario(doc) {
+        const L = (doc && doc.itens) || [];
+        const ehSrv = (i) => /\b(SERVIDOR|SERVER|COMPUTADOR)\b/.test(semAc(`${i.tipo} ${i.tag}`).toUpperCase()) || /servidor/i.test(((S.cat.tipos || []).find((t) => t.id === i.tipoCat) || {}).nome || "");
+        const srv = L.filter(ehSrv);
+        if (!srv.length) return null;
+        const s = srv[0],
+          det = (s.detalhes || []).map(([k, v]) => [String(k || "").trim(), String(v ?? "").trim()]).filter(([k, v]) => k && v && v !== "-");
+        const ach = (re) => det.find(([k]) => re.test(semAc(k).toUpperCase()));
+        const sim = (v) => /^(SIM|S|ATIVO|ATIVADO|HABILITADO|INSTALADO|OK|ON)\b/.test(semAc(v).toUpperCase());
+        const nao = (v) => /^(NAO|N|DESATIVADO|DESABILITADO|INATIVO|OFF)\b/.test(semAc(v).toUpperCase());
+        const nome = s.tag || s.id,
+          o = { fonte: nome, pre: {}, dica: {} };
+        o.pre.qtdSrv = { tx: srv.length + (srv.length > 1 ? " servidores" : " servidor") };
+        o.dica.qtdSrv = `${srv.length} servidor(es) no inventário: ${srv.map((x) => x.tag || x.id).join(", ")}`;
+        const st = ach(/^SERVICE ?TAG$/),
+          cpu = ach(/^PROCESSADOR/),
+          mem = ach(/^MEMORIA/),
+          hd = ach(/^ARMAZENAMENTO/);
+        const fab = [s.fabricante, s.modelo].filter((x) => x && x !== "-").join(" ");
+        const esp = [fab && "Servidor " + fab, st && "Service Tag " + st[1], cpu && "processador " + cpu[1], mem && "memória " + mem[1], hd && "armazenamento " + hd[1]].filter(Boolean).join("; ");
+        if (esp) (o.pre.espec = { tx: esp }), (o.dica.espec = esp);
+        const so = ach(/^SISTEMA OPERACIONAL$|^SO$|^S\.O\.?$/);
+        if (so) (o.pre.so = { tx: so[1] }), (o.dica.so = `${so[0]}: ${so[1]}`);
+        const net = det.find(([k, v]) => /INTERNET/.test(semAc(k + " " + v).toUpperCase()));
+        if (net) {
+          const n = /SEM INTERNET|NAO/.test(semAc(net[1]).toUpperCase()) && !/,\s*INTERNET/.test(semAc(net[1]).toUpperCase());
+          o.pre.internet = { op: n ? "Não" : "Sim" };
+          o.dica.internet = `${net[0]}: ${net[1]}`;
+        }
+        const av = det.filter(([k]) => /ANTIVIRUS|ANTI-VIRUS|DEFENDER|KASPERSKY|ESET|AVAST|NORTON|MCAFEE|SOPHOS|BITDEFENDER|TREND/.test(semAc(k).toUpperCase()));
+        if (av.length) {
+          const pos = av.filter(([, v]) => !nao(v));
+          o.pre.antivirus = pos.length ? { op: "Sim", tx: pos.map(([k, v]) => (sim(v) ? k : `${k} ${v}`)).join(", ") } : { op: "Não" };
+          o.dica.antivirus = av.map(([k, v]) => `${k}: ${v}`).join("; ");
+        }
+        const fw = det.filter(([k]) => /FIREWALL/.test(semAc(k).toUpperCase()));
+        if (fw.length) {
+          const pos = fw.filter(([, v]) => !nao(v));
+          o.pre.firewall = pos.length ? { op: "Sim", tx: pos.map(([k, v]) => (sim(v) ? k : `${k} ${v}`)).join(", ") } : { op: "Não" };
+          o.dica.firewall = fw.map(([k, v]) => `${k}: ${v}`).join("; ");
+        }
+        const rm = det.filter(([k]) => /ANYDESK|TEAMVIEWER|ACESSO REMOTO|REMOTE|SUPREMO|RUSTDESK|VNC/.test(semAc(k).toUpperCase()));
+        if (rm.length) {
+          const ferr = rm.filter(([k, v]) => !/ACESSO REMOTO/.test(semAc(k).toUpperCase()) && !nao(v)).map(([k]) => k.replace(/\s*\(.*$/, ""));
+          o.pre.remoto = ferr.length ? { tx: ferr.join(", ") } : rm.every(([, v]) => nao(v)) ? { op: "Não" } : {};
+          o.dica.remoto = rm.map(([k, v]) => `${k}: ${v}`).join("; ");
+        }
+        return o;
+      }
+      async function vsInv(c) {
+        S.vsInvC = S.vsInvC || {};
+        if (c.id in S.vsInvC) return S.vsInvC[c.id];
+        let o = null;
+        try {
+          o = vsDoInventario(await DB.get("inventario", c.id + "__SCA"));
+        } catch (e) {
+          console.warn("vistoria: inventário", e.code || e.message);
+        }
+        S.vsInvC[c.id] = o;
+        return o;
+      }
+
+      /* ---- carga ---- */
+      async function vsCarrega(c) {
+        if (S.vsCarregando === c.id) return;
+        S.vsCarregando = c.id;
+        try {
+          const [l] = await Promise.all([DB.list("scaVistorias", fCli(c)), vsInv(c)]);
+          if (!S.cli || S.cli.id !== c.id) return;
+          l.sort((a, b) => (b.data || "").localeCompare(a.data || "") || (b.criadaEm || 0) - (a.criadaEm || 0));
+          S.vsL = { cli: c.id, l };
+          const and = l.find((x) => x.status !== "concluida");
+          S.vs = and || null;
+        } catch (e) {
+          console.error(e);
+          S.vsL = { cli: c.id, l: [], erro: e.code || e.message };
+        } finally {
+          S.vsCarregando = "";
+        }
+        if (S.view === "cliente" && S.tab === "vistoria") render();
+      }
+
+      /* ---- fotos ---- */
+      S.vsImg = {};
+      function vsReduz(file) {
+        return new Promise((ok, no) => {
+          const url = URL.createObjectURL(file),
+            im = new Image();
+          im.onload = async () => {
+            try {
+              const k = Math.min(1, 1400 / Math.max(im.width, im.height)),
+                w = Math.max(1, Math.round(im.width * k)),
+                h = Math.max(1, Math.round(im.height * k));
+              const cv = document.createElement("canvas");
+              cv.width = w;
+              cv.height = h;
+              const g = cv.getContext("2d");
+              g.fillStyle = "#fff";
+              g.fillRect(0, 0, w, h);
+              g.drawImage(im, 0, 0, w, h);
+              URL.revokeObjectURL(url);
+              let bytes = null;
+              for (const q of [0.75, 0.65, 0.55, 0.45, 0.35]) {
+                const b = await new Promise((r) => cv.toBlob(r, "image/jpeg", q));
+                bytes = new Uint8Array(await b.arrayBuffer());
+                if (bytes.length <= 420000) break; // cabe com folga no limite de 1 MB por documento do banco
+              }
+              ok({ bytes, w, h });
+            } catch (e) {
+              no(e);
+            }
+          };
+          im.onerror = () => {
+            URL.revokeObjectURL(url);
+            no(new Error("imagem inválida"));
+          };
+          im.src = url;
+        });
+      }
+      async function vsBytes(id) {
+        const d = await DB.get(VSARQ, id);
+        if (!d || !d.b64) throw new Error("foto não encontrada");
+        return simDeB64(d.b64);
+      }
+      function vsCarregaImgs() {
+        document.querySelectorAll("img[data-vsimg]").forEach((el) => {
+          const id = el.dataset.vsimg;
+          if (S.vsImg[id]) return void (el.src = S.vsImg[id]);
+          if (el.dataset.carregando) return;
+          el.dataset.carregando = "1";
+          vsBytes(id)
+            .then((b) => {
+              S.vsImg[id] = URL.createObjectURL(new Blob([b], { type: "image/jpeg" }));
+              document.querySelectorAll(`img[data-vsimg="${CSS.escape(id)}"]`).forEach((x) => (x.src = S.vsImg[id]));
+            })
+            .catch(() => (el.alt = "foto não encontrada"));
+        });
+      }
+      async function vsFotoAdd(k, arquivos) {
+        const v = S.vs;
+        if (!v || v.status === "concluida" || !arquivos.length) return;
+        let falhas = 0;
+        toast("Enviando foto(s)…");
+        for (const f of arquivos) {
+          try {
+            const r = await vsReduz(f),
+              id = "v_" + v.id + "_" + uid();
+            await DB.set(VSARQ, id, { id, vistoriaId: v.id, clienteId: v.clienteId, equipeId: v.equipeId || "", b64: simB64(r.bytes), criadoEm: Date.now() });
+            S.vsImg[id] = URL.createObjectURL(new Blob([r.bytes], { type: "image/jpeg" }));
+            if (S.vs !== v) return;
+            const x = { id, w: r.w, h: r.h };
+            if (k === "__predio") {
+              const ant = v.predio;
+              v.predio = x;
+              if (ant && ant.id) DB.del(VSARQ, ant.id).catch(console.warn);
+            } else {
+              v.fotos = v.fotos || {};
+              (v.fotos[k] = v.fotos[k] || []).push(x);
+            }
+          } catch (e) {
+            console.error(e);
+            falhas++;
+          }
+        }
+        afterChange("vs.fotos");
+        render();
+        if (falhas) toast(`Não consegui enviar ${falhas} foto(s).`);
+        else toast("Foto(s) salva(s)");
+      }
+
+      /* ---- telas ---- */
+      const vsIn = (p, l, ph, o = {}) =>
+        o.rows
+          ? `<div><label>${l}</label><textarea data-p="${esc(p)}" rows="${o.rows}" placeholder="${esc(ph || "")}">${esc(val(p) || "")}</textarea></div>`
+          : `<div><label>${l}</label><input type="${o.type || "text"}" data-p="${esc(p)}"${o.r ? " data-r" : ""} value="${esc(val(p) ?? "")}" placeholder="${esc(ph || "")}"${o.type === "number" ? ' inputmode="numeric"' : ""}></div>`;
+      function vsGaleria(v, k, ed) {
+        const l = k === "__predio" ? (v.predio && v.predio.id ? [v.predio] : []) : vsFotos(v, k);
+        return `<div class="vsgal">${l
+          .map((f) => `<div class="vsft"><img data-vsimg="${esc(f.id)}" src="${S.vsImg[f.id] || ""}" alt="">${ed ? `<button class="b o s" data-a="vsFotoDel" data-k="${esc(k)}" data-id="${esc(f.id)}">remover</button>` : ""}</div>`)
+          .join("")}</div>${ed ? `<label class="b o s" style="display:inline-block;margin-top:6px">${k === "__predio" ? (l.length ? "Trocar a foto" : "+ Foto do prédio") : "+ Fotos"}<input type="file" accept="image/*" ${k === "__predio" ? "" : "multiple "}hidden data-vsfoto="${esc(k)}"></label>` : ""}`;
+      }
+      function vVsPergunta(v, q, inv) {
+        const b = `vs.r.${q.k}`;
+        const dica = inv && inv.dica[q.k] ? `<div class="sm" style="color:#2E5E8C;margin:2px 0 4px">Inventário (${esc(inv.fonte)}): ${esc(inv.dica[q.k])}</div>` : "";
+        let h = `<div class="vsq"><b>${esc(q.n)} ${esc(q.t)}</b>${dica}`;
+        if (q.ano) h += `<div class="row">${vsIn(b + ".ano", "Ano em que entrou em operação", "Ex.: 2019", { type: "number" })}${vsIn(b + ".tx", "Observação (opcional)", "")}</div>`;
+        else if (q.op)
+          h += `<div class="row">${fSel(b + ".op", "Resposta", [["", "— escolher —"], ...q.op.map((x) => [x, x])], { r: q.k === "backup" })}${vsIn(b + ".tx", "Complemento (opcional)", q.ph)}</div>`;
+        else if (!q.soFoto) h += vsIn(b + ".tx", "Resposta", q.ph, { rows: q.rows });
+        if (q.foto) h += vsGaleria(v, q.k, true);
+        const tx = q.soFoto ? "" : vsTexto(v, q);
+        if (tx && (q.op || q.ano)) h += `<div class="sm" style="margin-top:4px">No relatório: <i>${esc(tx)}</i></div>`;
+        return h + "</div>";
+      }
+      function vVsForm(c) {
+        const v = S.vs,
+          inv = (S.vsInvC || {})[c.id];
+        const semBk = ((v.r || {}).backup || {}).op !== "Sim";
+        let h = card(
+          `Vistoria de segurança do SCA — em andamento`,
+          `<p class="sm">Aberta por <b>${esc(v.autorNome || "")}</b> em ${bd(v.data)}${v.atualizadoPor ? ` · última alteração: ${esc(v.atualizadoPor)}` : ""}. Tudo é salvo sozinho; qualquer pessoa da equipe pode continuar.${v.baseId ? " As respostas vieram da vistoria anterior: confira o que mudou." : ""}</p>
+  <div class="row">${vsIn("vs.data", "Data da vistoria", "", { type: "date" })}</div>
+  ${vsIn("vs.endereco", "Endereço do empreendimento (página 2 do relatório)", "Rua, número, bairro, cidade/UF")}
+  <label>Foto do prédio (página 2 do relatório)</label>${vsGaleria(v, "__predio", true)}`,
+        );
+        let corpo = "",
+          tit = "";
+        const fecha = () => {
+          if (tit) h += card(esc(tit), corpo);
+          corpo = "";
+        };
+        for (const q of VQ) {
+          if (q.sec) {
+            fecha();
+            tit = q.sec;
+            continue;
+          }
+          if (q.bk && semBk) {
+            if (q.k === "bkPer") corpo += `<div class="vsq sm">4.4 Rotina de backup: ${((v.r || {}).backup || {}).op === "Não" ? "não se aplica (não há rotina de backup)" : "responda a 4.3 para preencher"}.</div>`;
+            continue;
+          }
+          corpo += vVsPergunta(v, q, inv);
+        }
+        fecha();
+        h += card("5. Demais informações relevantes", `${vsIn("vs.r.demais.tx", "Informações, observações (opcional)", "Qualquer informação relevante sobre o tema", { rows: 4 })}${vsGaleria(v, "demais", true)}`);
+        h += card(
+          "6. Técnico responsável pela vistoria",
+          `<div class="row">${vsIn("vs.tec.nome", "Nome completo", "")}${vsIn("vs.tec.email", "E-mail", "")}</div><div class="row">${vsIn("vs.tec.tel", "Telefone", "(11) 9 0000-0000")}</div>`,
+        );
+        h += `<div class="card"><button class="b" data-a="vsConclui">Concluir vistoria e gerar o Word</button><button class="b o" data-a="vsWord" data-id="${esc(v.id)}">Ver prévia do Word</button>${vsPodeExcluir(v) ? `<button class="b o" data-a="vsExclui" data-id="${esc(v.id)}">Excluir esta vistoria</button>` : ""}</div>`;
+        return h;
+      }
+      function vCliVistoria() {
+        const c = S.cli;
+        if (!S.vsL || S.vsL.cli !== c.id) {
+          vsCarrega(c);
+          return '<p class="center">Carregando…</p>';
+        }
+        setTimeout(vsCarregaImgs, 0);
+        const L = S.vsL.l,
+          conc = L.filter((x) => x.status === "concluida");
+        let h = "";
+        if (S.vsL.erro) h += `<div class="note">Não consegui ler as vistorias (${esc(S.vsL.erro)}). Se for "permission-denied", as regras do banco ainda não têm as vistorias do SCA.</div>`;
+        if (S.vs && S.vs.clienteId === c.id && S.vs.status !== "concluida") h += vVsForm(c);
+        else
+          h += card(
+            "Vistoria de segurança do SCA",
+            `<p class="sm">Relatório de Vistoria de Segurança Cibernética e Infraestrutura do sistema de controle de acesso. ${conc.length ? "A nova vistoria começa com as respostas da última; você só confere e atualiza." : "O que já estiver no inventário (servidor do SCA) entra preenchido."}</p><button class="b" data-a="vsNova">Nova vistoria</button>`,
+          );
+        h += card(
+          "Vistorias concluídas",
+          conc.length
+            ? conc
+                .map(
+                  (x) => `<div class="li" style="cursor:default"><div class="t"><b>${bd(x.data)}</b><span class="chip ok">concluída</span></div><div class="sm">${esc((x.tec && x.tec.nome) || x.autorNome || "")}${x.concluidaPor && x.concluidaPor !== ((x.tec && x.tec.nome) || x.autorNome) ? " · concluída por " + esc(x.concluidaPor) : ""}</div>
+  <button class="b o s" data-a="vsWord" data-id="${esc(x.id)}">Baixar Word</button>${!L.some((y) => y.status !== "concluida") ? `<button class="b o s" data-a="vsReabre" data-id="${esc(x.id)}">Reabrir para corrigir</button>` : ""}${vsPodeExcluir(x) ? `<button class="b o s" data-a="vsExclui" data-id="${esc(x.id)}">Excluir</button>` : ""}</div>`,
+                )
+                .join("")
+            : '<p class="sm">Nenhuma vistoria concluída ainda.</p>',
+        );
+        return h;
+      }
+
+      /* ---- Word ---- */
+      async function vsGeraWord(v, c) {
+        await lib("jszip");
+        const resp = await fetch("modelos/vistoria_sca_base.docx?v=1");
+        if (!resp.ok) throw new Error("modelo do relatório não encontrado");
+        const zip = await JSZip.loadAsync(await resp.arrayBuffer());
+        const WNS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+          RNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+          ANS = "http://schemas.openxmlformats.org/drawingml/2006/main",
+          WPNS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+          XMLNS = "http://www.w3.org/XML/1998/namespace";
+        const P = new DOMParser(),
+          X = new XMLSerializer();
+        const le = async (n) => P.parseFromString(await zip.file(n).async("string"), "application/xml");
+        const els = (n, t, ns = WNS) => Array.from(n.getElementsByTagNameNS(ns, t));
+        const txtP = (p) => els(p, "t").map((t) => t.textContent).join("");
+        const estilo = (p) => {
+          const pPr = Array.from(p.childNodes).find((x) => x.localName === "pPr");
+          const s = pPr && Array.from(pPr.childNodes).find((x) => x.localName === "pStyle");
+          return s ? s.getAttributeNS(WNS, "val") : "";
+        };
+        const norm = (s) => semAc(s).toLowerCase().replace(/\s+/g, " ").trim();
+        const temDes = (p) => els(p, "drawing").length || els(p, "pict").length;
+        // troca o texto de um parágrafo simples mantendo a formatação da primeira parte
+        const poeTexto = (p, texto) => {
+          const ts = els(p, "t");
+          if (!ts.length) return;
+          ts[0].textContent = texto;
+          ts[0].setAttributeNS(XMLNS, "xml:space", "preserve");
+          ts.slice(1).forEach((t) => (t.textContent = ""));
+        };
+        const troca = (d, de, para) =>
+          els(d, "p")
+            .filter((p) => !els(p, "p").length && txtP(p).includes(de))
+            .forEach((p) => {
+              poeTexto(p, txtP(p).split(de).join(para));
+              els(p, "rStyle").forEach((s) => s.parentNode.removeChild(s)); // tira o estilo cinza de "texto de exemplo"
+            });
+
+        const doc = await le("word/document.xml");
+        const body = els(doc, "body")[0];
+        const filhos = () => Array.from(body.childNodes).filter((n) => n.nodeType === 1);
+
+        // ---- imagens ----
+        const rels = await le("word/_rels/document.xml.rels");
+        const ct = await le("[Content_Types].xml");
+        if (!Array.from(ct.documentElement.childNodes).some((n) => n.localName === "Default" && (n.getAttribute("Extension") || "").toLowerCase() === "jpeg")) {
+          const d = ct.createElementNS(ct.documentElement.namespaceURI, "Default");
+          d.setAttribute("Extension", "jpeg");
+          d.setAttribute("ContentType", "image/jpeg");
+          ct.documentElement.insertBefore(d, ct.documentElement.firstChild);
+        }
+        let nImg = 0;
+        const poeImg = async (f) => {
+          const bytes = await vsBytes(f.id);
+          nImg++;
+          const rid = "rIdVs" + nImg,
+            nome = `vs_${nImg}.jpeg`;
+          zip.file("word/media/" + nome, bytes);
+          const r = rels.createElementNS(rels.documentElement.namespaceURI, "Relationship");
+          r.setAttribute("Id", rid);
+          r.setAttribute("Type", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image");
+          r.setAttribute("Target", "media/" + nome);
+          rels.documentElement.appendChild(r);
+          return rid;
+        };
+        const desenho = (rid, id, cx, cy) =>
+          `<w:drawing xmlns:w="${WNS}" xmlns:wp="${WPNS}" xmlns:a="${ANS}" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:r="${RNS}"><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Foto ${id}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="Foto ${id}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>`;
+        const mkEl = (n) => doc.createElementNS(WNS, "w:" + n);
+        const parFotos = async (lista) => {
+          const out = [];
+          const grande = lista.length === 1;
+          const maxW = grande ? 4300000 : 2700000,
+            maxH = grande ? 3600000 : 2500000;
+          for (let i = 0; i < lista.length; i += 2) {
+            const p = mkEl("p"),
+              pPr = mkEl("pPr"),
+              jc = mkEl("jc"),
+              sp = mkEl("spacing");
+            jc.setAttributeNS(WNS, "w:val", "center");
+            sp.setAttributeNS(WNS, "w:before", "60");
+            sp.setAttributeNS(WNS, "w:after", "60");
+            pPr.appendChild(sp);
+            pPr.appendChild(jc);
+            p.appendChild(pPr);
+            for (const f of lista.slice(i, i + 2)) {
+              let rid;
+              try {
+                rid = await poeImg(f);
+              } catch (e) {
+                console.warn("foto", f.id, e.message);
+                continue;
+              }
+              const k = Math.min(maxW / (f.w || 1), maxH / (f.h || 1));
+              const r = mkEl("r");
+              r.appendChild(doc.importNode(P.parseFromString(desenho(rid, 7000 + nImg, Math.round((f.w || 1) * k), Math.round((f.h || 1) * k)), "application/xml").documentElement, true));
+              if (p.getElementsByTagNameNS(WNS, "drawing").length) {
+                const r2 = mkEl("r"),
+                  t = mkEl("t");
+                t.setAttributeNS(XMLNS, "xml:space", "preserve");
+                t.textContent = "   ";
+                r2.appendChild(t);
+                p.appendChild(r2);
+              }
+              p.appendChild(r);
+            }
+            if (p.getElementsByTagNameNS(WNS, "drawing").length) out.push(p);
+          }
+          return out;
+        };
+
+        // ---- parágrafo de resposta no estilo do modelo ("Resposta." cinza) ----
+        let modeloResp = null;
+        const novoP = (modelo, texto) => {
+          const p = mkEl("p");
+          const pPr = Array.from(modelo.childNodes).find((x) => x.localName === "pPr");
+          if (pPr) p.appendChild(pPr.cloneNode(true));
+          const r0 = els(modelo, "r").find((r) => els(r, "t").length);
+          const r = mkEl("r");
+          const rPr = r0 && Array.from(r0.childNodes).find((x) => x.localName === "rPr");
+          if (rPr) r.appendChild(rPr.cloneNode(true));
+          const t = mkEl("t");
+          t.setAttributeNS(XMLNS, "xml:space", "preserve");
+          t.textContent = texto;
+          r.appendChild(t);
+          p.appendChild(r);
+          return p;
+        };
+        const ehCab = (p) => p.localName === "p" && ["PargrafodaLista", "Ttulo1"].includes(estilo(p));
+        // tira o texto de exemplo que vem depois do título (até o próximo título) e põe a resposta no lugar
+        const responde = async (h, linhas, fotos) => {
+          const rem = [];
+          let n = h.nextSibling;
+          while (n) {
+            if (n.nodeType === 1 && (n.localName === "sectPr" || ehCab(n))) break;
+            if (n.nodeType === 1 && n.localName === "p" && (txtP(n).trim() || temDes(n))) rem.push(n);
+            n = n.nextSibling;
+          }
+          const modelo = rem.find((p) => txtP(p).trim()) || modeloResp;
+          if (!modeloResp && modelo) modeloResp = modelo;
+          const ref = rem.length ? rem[0] : h.nextSibling;
+          const novos = linhas.map((l) => novoP(modelo, l));
+          if (fotos && fotos.length) novos.push(...(await parFotos(fotos)));
+          novos.forEach((x) => body.insertBefore(x, ref));
+          rem.forEach((x) => x.parentNode && x.parentNode.removeChild(x));
+        };
+        const linhasDe = (t) =>
+          String(t || "")
+            .split(/\n+/)
+            .map((x) => x.trim())
+            .filter(Boolean);
+        const cabs = filhos().filter((p) => p.localName === "p" && estilo(p) === "PargrafodaLista");
+        // o 1º "Resposta." do modelo serve de molde para todas as respostas
+        for (const p of filhos()) if (p.localName === "p" && /^Resposta/.test(txtP(p).trim())) {
+          modeloResp = p;
+          break;
+        }
+        for (const q of VQK) {
+          const h = cabs.find((p) => norm(txtP(p)).startsWith(norm(q.m)));
+          if (!h) {
+            console.warn("vistoria: pergunta não achada no modelo", q.n);
+            continue;
+          }
+          const fotos = q.foto ? vsFotos(v, q.k) : [];
+          let linhas = q.soFoto ? [] : linhasDe(vsTexto(v, q));
+          if (!linhas.length && !(q.soFoto && fotos.length)) linhas = [q.soFoto ? "Sem fotos." : "Não informado."];
+          await responde(h, linhas, fotos);
+        }
+        const tit = (re) => filhos().find((p) => p.localName === "p" && estilo(p) === "Ttulo1" && re.test(norm(txtP(p))));
+        const hDem = tit(/^demais informacoes/);
+        if (hDem) {
+          const l = linhasDe(((v.r || {}).demais || {}).tx);
+          const fotos = vsFotos(v, "demais");
+          await responde(hDem, l.length || fotos.length ? l : ["Nada a acrescentar."], fotos);
+        }
+        // técnico
+        const hTec = tit(/^identificacao do tecnico/);
+        let ultTec = null;
+        if (hTec) {
+          const t = v.tec || {};
+          let n = hTec.nextSibling;
+          while (n) {
+            if (n.nodeType === 1 && n.localName === "p") {
+              const s = norm(txtP(n));
+              if (s === "nome completo") poeTexto(n, "Nome completo: " + (t.nome || ""));
+              else if (s === "e-mail") poeTexto(n, "E-mail: " + (t.email || ""));
+              else if (s === "telefone") {
+                poeTexto(n, "Telefone: " + (t.tel || ""));
+                ultTec = n;
+                break;
+              }
+            }
+            n = n.nextSibling;
+          }
+        }
+        // contracapa: começa sempre numa página nova (no modelo ela era empurrada por dezenas de linhas vazias)
+        const desenhos = filhos().filter((p) => p.localName === "p" && temDes(p));
+        const contra = desenhos[desenhos.length - 1];
+        if (contra && ultTec && contra !== ultTec) {
+          let n = ultTec.nextSibling;
+          while (n && n !== contra) {
+            const nx = n.nextSibling;
+            if (n.nodeType === 1 && n.localName === "p" && !txtP(n).trim() && !temDes(n) && !els(n, "sectPr").length) n.parentNode.removeChild(n);
+            n = nx;
+          }
+          let pPr = Array.from(contra.childNodes).find((x) => x.localName === "pPr");
+          if (!pPr) contra.insertBefore((pPr = mkEl("pPr")), contra.firstChild);
+          pPr.insertBefore(mkEl("pageBreakBefore"), pPr.firstChild);
+        }
+        // capa e página 2: nome do cliente, endereço e foto do prédio
+        troca(doc, "[NOME DO CLIENTE]", c.unidade.trim());
+        const pEnd = filhos().find((p) => p.localName === "p" && txtP(p).trim() === "Endereço");
+        if (pEnd) {
+          poeTexto(pEnd, (v.endereco || "").trim());
+          let n = pEnd.previousSibling,
+            pImg = null;
+          while (n && !pImg) {
+            if (n.nodeType === 1 && n.localName === "p" && els(n, "inline", WPNS).length) pImg = n;
+            n = n.previousSibling;
+          }
+          if (pImg) {
+            if (v.predio && v.predio.id) {
+              try {
+                const rid = await poeImg(v.predio);
+                const ext = els(pImg, "extent", WPNS)[0],
+                  cx0 = +ext.getAttribute("cx"),
+                  cy0 = +ext.getAttribute("cy");
+                const k = Math.min(cx0 / v.predio.w, cy0 / v.predio.h),
+                  cx = Math.round(v.predio.w * k),
+                  cy = Math.round(v.predio.h * k);
+                ext.setAttribute("cx", cx);
+                ext.setAttribute("cy", cy);
+                els(pImg, "ext", ANS).forEach((e) => (e.setAttribute("cx", cx), e.setAttribute("cy", cy)));
+                els(pImg, "blip", ANS).forEach((b) => b.setAttributeNS(RNS, "r:embed", rid));
+              } catch (e) {
+                console.warn("foto do prédio", e.message);
+              }
+            } else els(pImg, "r").filter((r) => els(r, "drawing").length).forEach((r) => r.parentNode.removeChild(r)); // sem foto: não fica a foto de exemplo
+          }
+        }
+        // cabeçalho: contrato (MP) e data
+        for (const n of Object.keys(zip.files).filter((f) => /^word\/header\d*\.xml$/.test(f))) {
+          const hd = await le(n);
+          troca(hd, "Clique ou toque aqui para inserir o texto.", c.mp ? (/^MP/i.test(String(c.mp).trim()) ? String(c.mp).trim() : "MP " + String(c.mp).trim()) : "");
+          els(hd, "showingPlcHdr").forEach((s) => s.parentNode.removeChild(s));
+          troca(hd, "DD/MM/AAAA", bd(v.data));
+          zip.file(n, X.serializeToString(hd));
+        }
+        zip.file("word/document.xml", X.serializeToString(doc));
+        zip.file("word/_rels/document.xml.rels", X.serializeToString(rels));
+        zip.file("[Content_Types].xml", X.serializeToString(ct));
+        const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+        const nome = `Vistoria_Seguranca_SCA_${semAc(c.unidade.trim()).replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "")}_${bd(v.data).replace(/\//g, "-")}.docx`;
+        return { blob, nome };
+      }
+      async function vsBaixaWord(v) {
+        const c = S.clientes.find((x) => x.id === v.clienteId) || S.cli;
+        toast("Gerando o Word…");
+        try {
+          flushAll();
+          const { blob, nome } = await vsGeraWord(v, c);
+          baixar(blob, nome);
+        } catch (e) {
+          console.error(e);
+          toast("Não consegui gerar o Word: " + (e.code || e.message));
+        }
+      }
+
+      /* ---- ações ---- */
+      Object.assign(A, {
+        async vsNova() {
+          const c = S.cli;
+          if (!c) return;
+          if (S.vsL && S.vsL.l.some((x) => x.status !== "concluida")) return toast("Já existe uma vistoria em andamento.");
+          const base = ((S.vsL && S.vsL.l) || []).filter((x) => x.status === "concluida").sort((a, b) => (b.concluidaEm || 0) - (a.concluidaEm || 0))[0];
+          const inv = await vsInv(c);
+          const id = uid();
+          const r = clone((base && base.r) || {});
+          delete r.demais; // demais informações e fotos são de cada vistoria
+          if (inv)
+            for (const [k, x] of Object.entries(inv.pre)) {
+              const a = r[k] || {};
+              if (!a.op && !(a.tx || "").trim()) r[k] = { ...a, ...x };
+            }
+          const bt = (base && base.tec) || {};
+          const v = {
+            id,
+            clienteId: c.id,
+            equipeId: c.equipeId || "",
+            clienteNome: c.unidade,
+            status: "andamento",
+            data: hoje(),
+            autorId: S.user.uid,
+            autorNome: S.me.nome || S.user.email || "",
+            criadaEm: Date.now(),
+            baseId: base ? base.id : "",
+            endereco: (base && base.endereco) || "",
+            predio: null,
+            r,
+            fotos: {},
+            tec: { nome: S.me.nome || "", email: (S.user.email && S.user.email !== "modo local" ? S.user.email : "") || S.me.email || "", tel: vsTel() || (bt.nome === S.me.nome ? bt.tel || "" : "") },
+          };
+          // a foto do prédio passa para a vistoria nova (cópia própria: apagar uma vistoria não some com a foto da outra)
+          if (base && base.predio && base.predio.id)
+            try {
+              const d = await DB.get(VSARQ, base.predio.id);
+              if (d && d.b64) {
+                const nid = "v_" + id + "_" + uid();
+                await DB.set(VSARQ, nid, { ...d, id: nid, vistoriaId: id });
+                v.predio = { ...base.predio, id: nid };
+              }
+            } catch (e) {
+              console.warn("foto do prédio", e.code || e.message);
+            }
+          try {
+            await DB.set("scaVistorias", id, v);
+          } catch (e) {
+            return toast("Não consegui criar a vistoria: " + (e.code === "permission-denied" ? "sem permissão (as regras do banco já têm as vistorias do SCA?)" : e.code || e.message));
+          }
+          if (DB.audit) DB.audit("abriu vistoria do SCA", "scaVistorias", id, c.unidade);
+          S.vsL.l.unshift(v);
+          S.vs = v;
+          render();
+          toast(base ? "Vistoria aberta com as respostas da última. Confira e atualize." : "Vistoria aberta.");
+        },
+        vsFotoDel(el) {
+          const v = S.vs;
+          if (!v || v.status === "concluida" || !confirm("Remover esta foto?")) return;
+          const id = el.dataset.id,
+            k = el.dataset.k;
+          if (k === "__predio") v.predio = null;
+          else v.fotos[k] = vsFotos(v, k).filter((f) => f.id !== id);
+          DB.del(VSARQ, id).catch(console.warn);
+          afterChange("vs.fotos");
+          render();
+        },
+        vsWord(el) {
+          const v = ((S.vsL && S.vsL.l) || []).find((x) => x.id === el.dataset.id);
+          if (v) vsBaixaWord(v);
+        },
+        async vsConclui() {
+          const v = S.vs;
+          if (!v) return;
+          flushAll();
+          const falta = VQK.filter((q) => !(q.bk && ((v.r || {}).backup || {}).op === "Não") && (q.soFoto ? !vsFotos(v, q.k).length : !vsTexto(v, q))).map((q) => q.n);
+          if (!(v.endereco || "").trim()) falta.unshift("endereço");
+          if (!(v.tec || {}).nome) falta.push("nome do técnico");
+          if (falta.length && !confirm(`Ainda sem resposta: ${falta.join(", ")}.\nNo relatório essas perguntas saem como "Não informado". Concluir assim mesmo?`)) return;
+          v.status = "concluida";
+          v.concluidaEm = Date.now();
+          v.concluidaPor = S.me.nome || "";
+          try {
+            await DB.set("scaVistorias", v.id, v);
+          } catch (e) {
+            v.status = "andamento";
+            return toast("Não consegui concluir: " + (e.code || e.message));
+          }
+          try {
+            if ((v.tec || {}).tel) localStorage.setItem("vs-tel:" + S.user.uid, v.tec.tel);
+          } catch (e) {}
+          if (DB.audit) DB.audit("concluiu vistoria do SCA", "scaVistorias", v.id, `${v.clienteNome || ""} · ${bd(v.data)}`);
+          S.vs = null;
+          render();
+          vsBaixaWord(v);
+        },
+        async vsReabre(el) {
+          const v = ((S.vsL && S.vsL.l) || []).find((x) => x.id === el.dataset.id);
+          if (!v || S.vsL.l.some((x) => x.status !== "concluida")) return;
+          if (!confirm(`Reabrir a vistoria de ${bd(v.data)} para corrigir? Depois é só concluir de novo.`)) return;
+          v.status = "andamento";
+          try {
+            await DB.set("scaVistorias", v.id, v);
+          } catch (e) {
+            v.status = "concluida";
+            return toast("Não consegui reabrir: " + (e.code || e.message));
+          }
+          if (DB.audit) DB.audit("reabriu vistoria do SCA", "scaVistorias", v.id, `${v.clienteNome || ""} · ${bd(v.data)}`);
+          S.vs = v;
+          render();
+        },
+        async vsExclui(el) {
+          const v = ((S.vsL && S.vsL.l) || []).find((x) => x.id === el.dataset.id);
+          if (!v || !vsPodeExcluir(v)) return;
+          if (!confirm(`Excluir a vistoria de ${bd(v.data)}${v.status === "concluida" ? " (concluída)" : ""}? As fotos dela também serão apagadas e não dá para desfazer.`)) return;
+          try {
+            await DB.del("scaVistorias", v.id);
+          } catch (e) {
+            return toast("Não consegui excluir: " + (e.code === "permission-denied" ? "sem permissão" : e.code || e.message));
+          }
+          const ids = [...Object.values(v.fotos || {}).flat(), v.predio].filter((f) => f && f.id).map((f) => f.id);
+          for (const id of ids) DB.del(VSARQ, id).catch(console.warn);
+          S.vsL.l = S.vsL.l.filter((x) => x.id !== v.id);
+          if (S.vs && S.vs.id === v.id) S.vs = null;
+          render();
+          toast("Vistoria excluída");
+        },
       });
 
       /* ==================================================================

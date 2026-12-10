@@ -1,0 +1,32 @@
+    // Arquivo: regras-vistorias-sca_2026-12-10.rules
+    // Criado em: 10/12/2026
+    // Conteúdo: vistoria de segurança do SCA (aba "Vistoria SCA" do cliente)
+    //   scaVistorias/{id}  uma por vistoria (em andamento ou concluída)
+    //   scaArquivos/{id}   fotos da vistoria (base64, uma por documento)
+    // Onde colar: dentro de "match /databases/{database}/documents { ... }", junto dos outros blocos,
+    //             ainda antes das duas últimas chaves do arquivo de regras. Depois clique em Publicar.
+    // Usa as funções logado(), daEquipe() e gestor() das regras do diário.
+    // Quem pode: qualquer pessoa da equipe do cliente (técnico, supervisor) e o administrador.
+    // Excluir: supervisor/admin sempre; o técnico só a vistoria em andamento que ele mesmo abriu.
+    match /scaVistorias/{id} {
+      allow get: if logado() && (resource == null || daEquipe(resource.data.equipeId));
+      allow list: if daEquipe(resource.data.equipeId);
+      allow create: if daEquipe(request.resource.data.equipeId)
+        && request.resource.data.autorId == request.auth.uid
+        && get(/databases/$(database)/documents/clientes/$(request.resource.data.clienteId)).data.get('equipeId', '') == request.resource.data.equipeId;
+      allow update: if daEquipe(resource.data.equipeId)
+        && request.resource.data.equipeId == resource.data.equipeId
+        && request.resource.data.clienteId == resource.data.clienteId
+        && request.resource.data.autorId == resource.data.autorId;
+      allow delete: if gestor(resource.data.equipeId)
+        || (daEquipe(resource.data.equipeId) && resource.data.autorId == request.auth.uid && resource.data.status != 'concluida');
+    }
+    match /scaArquivos/{id} {
+      allow get: if logado() && (resource == null || daEquipe(resource.data.equipeId));
+      allow list: if daEquipe(resource.data.equipeId);
+      allow create: if daEquipe(request.resource.data.equipeId)
+        && request.resource.data.b64 is string && request.resource.data.b64.size() < 900000;
+      allow update: if daEquipe(resource.data.equipeId) && request.resource.data.equipeId == resource.data.equipeId;
+      allow delete: if daEquipe(resource.data.equipeId);
+    }
+    // ================= fim das vistorias do SCA =================
