@@ -377,6 +377,19 @@ const REGRAS = (() => {
     return { total: abertas.length, dispositivos: n.size, semDisp: abertas.filter((p) => !p.dispId).length, comMais: [...n].filter(([, l]) => l.length > 1).map(([id, l]) => ({ id, tag: l[0].dispTag || "", n: l.length })) };
   };
 
+  /* ---------------- senha escrita em texto livre ----------------
+     Logins e senhas têm lugar próprio no inventário. Se alguém escreveu uma na observação ou na pendência, ela é escondida no que sai
+     do sistema (conector do Claude e planilha "sem senhas"). Na dúvida, esconde: "senha" seguida de : ou de algo com número. */
+  const RE_CRED = /\b(senhas?|password|passwd|pwd|pin|acesso remoto|c[oó]digo (?:remoto|mestre|de acesso|do instalador|instalador))\b([^\n;:=]{0,25}?)(\s*[:=]\s*\S+|\s+\S*\d\S*)|\b(login|usu[aá]rio|user)\s*[:=]\s*\S+/gi;
+  const semSenha = (v) =>
+    typeof v === "string"
+      ? v.replace(RE_CRED, (m, a, meio, _, b) => `${a ? a + meio : b}: [oculto]`)
+      : Array.isArray(v)
+        ? v.map(semSenha)
+        : v && typeof v === "object"
+          ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, semSenha(x)]))
+          : v;
+
   /* ---------------- causas de falha (lista fixa) ---------------- */
   const CAUSAS = [
     ["diag", "—", "A diagnosticar", ""],
@@ -419,7 +432,7 @@ const REGRAS = (() => {
     todosItens, posicoesDoQuadro, ligadosAo, quadroDoItem, ocupaCanal, canaisDoNvr,
     sugereUnid, posicoes, capacidade, ajustaEmUso, acompanhaUso, totalNvr,
     idsVazios, pendVale, pendAberta, pendConcluida, diasParaConcluir,
-    pendAuto, pendJaAberta, pendRepetidas, juntaPend, contaPend,
+    semSenha, pendAuto, pendJaAberta, pendRepetidas, juntaPend, contaPend,
     CAUSAS, causaDe, SIS_CAT, sisCat, sisInv,
   };
 })();

@@ -6,12 +6,18 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+# só o necessário: ler o código e anotar o resultado no commit
+permissions:
+  contents: read
+  checks: write
 jobs:
   publicar:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: FirebaseExtended/action-hosting-deploy@v0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (fixado: a versão não muda sozinha)
+      - name: Conferir se as páginas apontam para a versão certa dos programas
+        run: python3 ferramentas/versao.py confere
+      - uses: FirebaseExtended/action-hosting-deploy@29553fc0f0df023a63adbadd02d89f8e4011932a # v0.12.0 (fixado)
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}

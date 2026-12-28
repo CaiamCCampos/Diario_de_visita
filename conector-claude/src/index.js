@@ -12,7 +12,7 @@
 // regras de cálculo do sistema: as mesmas do diário e do inventário
 import REGRAS from "../../regras.js";
 
-const VERSAO = "1.3.1";
+const VERSAO = "1.4.0";
 const PROTOCOLO = "2025-06-18";
 const { SEM_REDE, ehVazio, semRede, ativos, ehQuadro } = REGRAS;
 
@@ -327,7 +327,7 @@ async function trata(msg, env) {
     const f = FERRAMENTAS.find((x) => x.name === params.name);
     if (!f) return erro(id, -32602, "Ferramenta desconhecida: " + params.name);
     try {
-      const r = await f.run(criaFS(env), params.arguments || {});
+      const r = REGRAS.semSenha(await f.run(criaFS(env), params.arguments || {})); // senha escrita em observação não sai daqui
       return resp(id, { content: [{ type: "text", text: JSON.stringify(r) }], structuredContent: Array.isArray(r) ? { itens: r } : r });
     } catch (e) {
       return resp(id, { content: [{ type: "text", text: "Erro: " + (e.message || e) }], isError: true });
@@ -349,21 +349,25 @@ export default {
     const url = new URL(req.url);
     const m = url.pathname.match(/^\/mcp\/([^/]+)\/?$/);
     if (url.pathname === "/" || url.pathname === "") return new Response("Conector do Diário Técnico no ar.", { headers: { "content-type": "text/plain; charset=utf-8" } });
-    if (!m || !igual(m[1], env.ACESSO_TOKEN || "")) return new Response("Não autorizado", { status: 401 });
+    // token curto não vale: o endereço é a única chave do conector
+    if (!m || String(env.ACESSO_TOKEN || "").length < 24 || !igual(m[1], env.ACESSO_TOKEN)) return new Response("Não autorizado", { status: 401 });
     if (!env.FIREBASE_SA) return new Response("Falta o segredo FIREBASE_SA", { status: 500 });
     if (req.method === "GET") return new Response("Use POST (MCP Streamable HTTP).", { status: 405, headers: { allow: "POST" } });
     if (req.method === "DELETE") return new Response(null, { status: 204 });
     if (req.method !== "POST") return new Response("Método não permitido", { status: 405 });
     let corpo;
     try {
-      corpo = await req.json();
+      const texto = await req.text();
+      if (texto.length > 64 * 1024) return new Response("Pedido grande demais", { status: 413 });
+      corpo = JSON.parse(texto);
     } catch {
       return Response.json(erro(null, -32700, "JSON inválido"), { status: 400 });
     }
     const lote = Array.isArray(corpo);
+    if (lote && corpo.length > 10) return Response.json(erro(null, -32600, "Pedidos demais de uma vez"), { status: 400 });
     const saidas = (await Promise.all((lote ? corpo : [corpo]).map((x) => trata(x, env)))).filter(Boolean);
     if (!saidas.length) return new Response(null, { status: 202 });
-    return Response.json(lote ? saidas : saidas[0], { headers: { "mcp-protocol-version": PROTOCOLO } });
+    return Response.json(lote ? saidas : saidas[0], { headers: { "mcp-protocol-version": PROTOCOLO, "cache-control": "no-store", "x-content-type-options": "nosniff" } });
   },
 };
 

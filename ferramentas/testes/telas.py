@@ -373,12 +373,73 @@ def layout(nav):
         pg.context.close()
         ok(f"{nome} ({larg} px)", ruins, [])
 
+# código malicioso gravado em todos os campos do banco (por alguém com login ou por uma planilha/Word importado) não pode virar HTML em nenhuma tela
+ATAQUE = '"\'><img class=xss src=x>'
+def envenena(o, chave="", numeros=False):
+    FIXO = {"status", "papel", "sistema", "tipo", "equipeId", "clienteId", "criada", "data"} if not numeros else {"papel", "equipeId", "clienteId"}
+    if isinstance(o, dict): return {k: envenena(v, k, numeros) for k, v in o.items()}
+    if isinstance(o, list): return [envenena(v, chave, numeros) for v in o]
+    if isinstance(o, bool) or o is None: return o
+    if isinstance(o, (int, float)): return ATAQUE if numeros else o
+    if chave in FIXO or chave in ("id", "dispId", "problemaId", "localId", "tipoId", "invTipo", "sigla", "sis", "dispSis", "causa", "autorId", "criadaPorId") and not numeros: return o
+    return o + ATAQUE
+
+def seguranca(nav):
+    global DADOS
+    print("Segurança: código gravado nos dados não roda nas telas")
+    puro = json.dumps(DADOS)
+    vis = {"id": "v1", "clienteId": "c1", "clienteNome": "Cliente Um", "equipeId": "eq1", "equipeAutorId": "eq1", "autorId": "local", "autorNome": "Fulano", "tipo": "corretiva", "status": "encerrada", "data": d(3), "tecnicos": "Fulano", "ini": "07:00", "fim": "17:00", "hora": "10:00", "corr": "x", "custo": "1", "numero": "1", "sis": {}, "ver": {}, "itens": [{"id": "i1", "titulo": "t", "problema": "p", "acoes": ["a"], "resolvido": False}], "pend": [], "obs": "o", "criada": 1, "encerradaEm": 2, "snap": {"tipo": "corretiva", "cab": {}}}
+    D = json.loads(puro)
+    D["visitas"] = {"v1": vis, "v2": {**vis, "id": "v2", "status": "rascunho"}}
+    D["usuarios"] = {"u1": {"uid": "u1", "id": "u1", "nome": "Outro", "email": "a@b.c", "papel": "tecnico", "equipeId": "eq1", "ativo": True}}
+    D["simulados"] = {"s1": {"id": "s1", "clienteId": "c1", "equipeId": "eq1", "data": d(9), "nome": "x.docx", "arquivo": "x.docx", "porNome": "Fulano", "partes": 0, "mp": "MP1"}}
+    D["auditoria"] = {"a1": {"id": "a1", "uid": "u1", "nome": "Fulano", "email": "e", "papel": "tecnico", "acao": "excluiu", "col": "visitas", "docId": "v1", "det": "det", "ts": int(time.time() * 1000), "dia": d(0), "hora": "10:00"}}
+    D["scaVistorias"] = {"w1": {"id": "w1", "clienteId": "c1", "equipeId": "eq1", "autorId": "local", "autorNome": "Fulano", "status": "andamento", "data": d(1), "respostas": {"r21": "x"}, "fotos": {}, "criada": 1}}
+    D["assinaturas"] = {"local": {"uid": "local", "nome": "Modo local", "img": "data:image/png;base64,AAAA"}}
+    conta = "document.querySelectorAll('.xss,[class*=xss]').length"
+    for nome, num in (("textos", False), ("todos os campos, até números e códigos", True)):
+        DADOS = envenena(D, "", num)
+        if num:  # as chaves dos documentos continuam as mesmas; só o conteúdo muda
+            for col in DADOS.values():
+                for k, x in col.items():
+                    if isinstance(x, dict) and "id" in x and nome != "textos": x["id"] = k
+        entrou = []
+        def ve(pg, tela, js=None):
+            try:
+                if js: pg.evaluate(js); pg.wait_for_timeout(180)
+                n = pg.evaluate(conta)
+                if n: entrou.append((tela, n, pg.evaluate("(()=>{const e=document.querySelector('.xss');const p=e.parentElement;return (p.className||p.tagName)+' '+p.outerHTML.slice(0,140)})()")))
+            except Exception as e:
+                if "xss" in str(e): entrou.append((tela, "erro", str(e)[:120]))
+        pg = abre(nav, "index.html", "diario2:")
+        for v in ["home", "clientes", "catalogo", "relatorios", "usuarios", "simulados", "config", "concluidas", "auditoria"]: ve(pg, v, f"go('{v}')")
+        ve(pg, "relatório de pendências", "S.rel&&(S.rel.aba='pend');render()")
+        ve(pg, "catálogo aberto", "S.catSis=S.cat.sis[0].sigla;S.catAberto=S.cat.tipos[0].id;go('catalogo')")
+        ve(pg, "busca", "go('home');S.gq='x';render()")
+        for a in ["dados", "equip", "visitas", "pendencias", "concluidas", "vistoria", "excecoes"]:
+            ve(pg, "cliente " + a, f"openCli('c1','{a}')"); pg.wait_for_timeout(250)
+            ve(pg, "cliente " + a + " aberto", "S.pc&&S.pc[0]&&(S.pcAberto=S.pc[0].id);document.querySelectorAll('details').forEach(e=>e.open=true)")
+        ve(pg, "visita em andamento", "openVisit('v2')"); pg.wait_for_timeout(300); ve(pg, "visita aberta")
+        pg.context.close()
+        pg = abre(nav, "inventario.html?local=1", "inv-local:"); ve(pg, "inventários"); ve(pg, "importar", "go('importar')")
+        ve(pg, "inventário", "abreCliente('c1')"); pg.wait_for_timeout(500)
+        for a in ["CFTV", "senhas", "pendencias", "problemas", "capacidade", "alertas", "catalogo", "legenda"]: ve(pg, "inventário " + a, f"S.aba='{a}';render()"); ve(pg, a + " aberto", "document.querySelectorAll('details').forEach(e=>e.open=true)")
+        ve(pg, "ficha", "ACOES.vaiItem({dataset:{id:S.inv.CFTV.itens[3].id}})"); ve(pg, "novo", "ACOES.novoItem({dataset:{sis:'CFTV'}})"); ve(pg, "pelo catálogo", "ACOES.novoFecha();ACOES.criaCat({dataset:{id:'c1'}})")
+        pg.context.close()
+        pg = abre(nav, "simulado.html?c=c1", "diario2:"); ve(pg, "simulado"); ve(pg, "simulado iniciado", "A.sdZero()"); pg.wait_for_timeout(2000)
+        try: pg.evaluate("(a)=>{const f=(o)=>{for(const k in o){if(typeof o[k]==='string'&&!['id','clienteId','equipeId','autorId','status'].includes(k))o[k]+=a;else if(o[k]&&typeof o[k]==='object')f(o[k])}};f(S.sd);S.sd.ev.nc.push(['10:00'+a,a,a,a,a,a,a]);S.sd.ev.nctx.push([a,a,'g1']);render()}", ATAQUE)
+        except Exception as e: print("   simulado:", str(e)[:120])
+        for v in ["sini", "smed", "spont", "schk", "spress", "sac", "snc"]: ve(pg, "simulado " + v, f"go('{v}')"); ve(pg, v + " aberto", "document.querySelectorAll('details').forEach(e=>e.open=true)")
+        pg.context.close()
+        ok(f"ataque em {nome}", entrou, [])
+    DADOS = json.loads(puro)
+
 srv = subprocess.Popen([sys.executable, "-m", "http.server", str(PORTA), "-d", str(RAIZ)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(0.8)
 try:
     with sync_playwright() as pw:
         nav = pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-        for parte in (inventario, diario, simulado, layout):
+        for parte in (inventario, diario, simulado, seguranca, layout):
             if len(sys.argv) < 2 or sys.argv[1] == parte.__name__: parte(nav)
         nav.close()
 finally:

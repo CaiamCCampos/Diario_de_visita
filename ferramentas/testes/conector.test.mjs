@@ -1,7 +1,7 @@
 // O conector precisa dar os mesmos números do inventário. Rodar: node --test ferramentas/testes/
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FERRAMENTAS } from "../../conector-claude/src/index.js";
+import conector, { FERRAMENTAS } from "../../conector-claude/src/index.js";
 
 const it = (id, o) => ({ id, tipo: "CÂMERA", tag: "CAM " + id, nvr: "NVR 1", status: "ONLINE", ...o });
 const DADOS = {
@@ -43,4 +43,25 @@ test("resumo, lista de clientes, pendências, quadros e problemas sem os VAZIO",
   const q = (await roda("quadros_de_distribuicao")).quadros[0];
   assert.deepEqual([q.dispositivos_ligados, q.sem_rede], [1, ["CAM b"]]);
   assert.equal((await roda("problemas")).problemas[0].dispositivos_sem_rede_no_quadro, 1);
+});
+
+test("segurança: sem token não entra, token curto não vale, pedido grande e em massa são recusados", async () => {
+  const T = "t".repeat(40), env = { ACESSO_TOKEN: T, FIREBASE_SA: "{}" };
+  const pede = (caminho, corpo, e = env, m = "POST") => conector.fetch(new Request("https://x.dev" + caminho, { method: m, body: m === "POST" ? corpo : undefined }), e).then((r) => r.status);
+  const init = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" });
+  assert.equal(await pede("/mcp/" + T, init), 200);
+  assert.equal(await pede("/mcp/errado", init), 401);
+  assert.equal(await pede("/mcp/" + "u".repeat(40), init), 401);
+  assert.equal(await pede("/mcp/", init), 401);
+  assert.equal(await pede("/mcp/undefined", init, { FIREBASE_SA: "{}" }), 401);
+  assert.equal(await pede("/mcp/curto", init, { ACESSO_TOKEN: "curto", FIREBASE_SA: "{}" }), 401);
+  assert.equal(await pede("/mcp/" + T, "x".repeat(70000)), 413);
+  assert.equal(await pede("/mcp/" + T, JSON.stringify(Array(11).fill(JSON.parse(init)))), 400);
+  assert.equal(await pede("/mcp/" + T, "{"), 400);
+});
+test("segurança: o conector nunca pede a coleção de senhas", async () => {
+  const vistas = new Set();
+  const espia = { lista: async (c, f) => (vistas.add(c), fs.lista(c, f)), get: async (c, i) => (vistas.add(c), fs.get(c, i)) };
+  for (const f of FERRAMENTAS) await f.run(espia, { cliente: "ecolab", busca: "cam" });
+  assert.deepEqual([...vistas].filter((c) => /acessos|usuarios|sessoes|auditoria|assinaturas/i.test(c)), []);
 });

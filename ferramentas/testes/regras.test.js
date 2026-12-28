@@ -191,3 +191,10 @@ test("pendências × dispositivos", () => {
   const k = R.contaPend([auto("1", "a"), escrita("2", "a"), escrita("3", "b"), escrita("4", "")]);
   assert.deepEqual([k.total, k.dispositivos, k.semDisp, k.comMais], [4, 2, 1, [{ id: "a", tag: "IPC", n: 2 }]]);
 });
+
+test("senha escrita em texto livre é escondida; texto comum não muda", () => {
+  const esconde = ["Senha remota: 1234", "senha: admin@123, trocar", "Senha 4321", "PIN 9988", "Password=abc", "Código do instalador 7788", "login: admin", "Usuário: caiam", "Acesso remoto 5566", "Senha da central = zeta"];
+  for (const x of esconde) assert.ok(R.semSenha(x).includes("[oculto]") && !/1234|admin|4321|9988|abc|7788|caiam|5566|zeta/.test(R.semSenha(x)), x + " → " + R.semSenha(x));
+  for (const x of ["Câmera sem senha", "Fibra rompida", "sensor de passagem", "Trocar a senha do gravador", "usuário reclamou do acesso", "NVR 02 canal 17 · IP 192.168.1.162"]) assert.equal(R.semSenha(x), x);
+  assert.deepEqual(R.semSenha({ a: ["senha: x1"], n: 3, b: null }), { a: ["senha: [oculto]"], n: 3, b: null });
+});
