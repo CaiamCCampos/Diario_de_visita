@@ -1770,8 +1770,9 @@ summary:has(.vis) {
     overscroll-behavior: contain;
     padding: 20px 24px 32px;
   }
+  /* ocupa a tela Full HD inteira; só limita em monitor ultralargo */
   .painel > * {
-    max-width: 1360px;
+    max-width: 1720px;
   }
   /* telas com cabeçalho parado (cliente, visita, simulado): faixa branca de ponta a ponta e o resto rola */
   .painel:has(> .aux) {
@@ -1825,7 +1826,7 @@ summary:has(.vis) {
   .aux > fieldset,
   .aux > .note,
   .aux > .al {
-    max-width: 1360px;
+    max-width: 1720px;
   }
   .li .t > .b,
   .li > .b {
@@ -1839,6 +1840,14 @@ summary:has(.vis) {
     grid-template-areas: "topo lado" "lista lado";
     gap: 0 18px;
     align-items: start;
+  }
+  /* texto corrido não passa de uma largura boa de ler */
+  p,
+  .note {
+    text-wrap: pretty;
+  }
+  .card > p.sm {
+    max-width: 118ch;
   }
   .i-topo {
     grid-area: topo;
