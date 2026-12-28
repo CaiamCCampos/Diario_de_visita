@@ -14,6 +14,7 @@
     <link rel="icon" type="image/png" href="icon-192.png" />
     <script src="vendor/docx-8.5.0.umd.js"></script>
     <script src="config.js"></script>
+    <script src="regras.js?v=2026122801"></script>
     <style>
       :root {
         --r: #c81e2c;
@@ -907,6 +908,16 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             write(c, o);
             notify(c);
           },
+          // altera só os campos passados (undefined apaga o campo) e acrescenta itens em listas
+          async muda(c, id, campos, lista = {}) {
+            const o = read(c);
+            if (!o[id]) throw Object.assign(new Error("documento não existe mais"), { code: "not-found" });
+            Object.entries(clone({ c: campos }).c).forEach(([k, v]) => (o[id][k] = v));
+            Object.keys(campos).forEach((k) => campos[k] === undefined && delete o[id][k]);
+            Object.entries(lista).forEach(([k, l]) => l.length && (o[id][k] = [...(o[id][k] || []), ...clone(l)]));
+            write(c, o);
+            notify(c);
+          },
           // lê, altera e grava numa operação só (fn altera o documento e devolve false para não gravar)
           async atualiza(c, id, fn) {
             const o = read(c);
@@ -1029,6 +1040,13 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           },
           async del(c, id) {
             await fsM.deleteDoc(fsM.doc(db, c, id));
+          },
+          // altera só os campos passados (undefined apaga o campo) e acrescenta itens em listas; funciona sem internet, como o set
+          async muda(c, id, campos, lista = {}) {
+            const d = {};
+            Object.entries(campos).forEach(([k, v]) => (d[k] = v === undefined ? fsM.deleteField() : v && typeof v === "object" ? clone(v) : v));
+            Object.entries(lista).forEach(([k, l]) => l.length && (d[k] = fsM.arrayUnion(...clone(l))));
+            if (Object.keys(d).length) await tenta(() => fsM.updateDoc(fsM.doc(db, c, id), d));
           },
           // lê, altera e grava numa operação só: se outra pessoa salvou no meio, o Firestore refaz com a versão nova
           async atualiza(c, id, fn) {
@@ -1176,12 +1194,37 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         }
         return local;
       }
-      function gravar(col, id, data) {
+      /* dono = { base: como o documento estava no banco quando esta tela o abriu }. Com ele, só o que mudou AQUI é gravado
+         (o resto fica como está no banco: o inventário ou outra pessoa podem ter alterado o mesmo documento). Sem ele, grava o documento inteiro. */
+      const filaPrep = {}; // prepara as gravações do mesmo documento na ordem em que foram pedidas (sem esperar a rede)
+      function gravar(col, id, data, dono) {
         if (!gravando) gravIni = Date.now();
         gravando++;
         showSave();
-        const p = (col === "catalogo" ? juntaCatalogo(data) : col === "pendencias" ? aplicaDisp(data) : Promise.resolve(data))
-          .then((d) => DB.set(col, id, d))
+        const chave = col + "/" + id;
+        const prep = (filaPrep[chave] || Promise.resolve())
+          .then(() => (col === "catalogo" ? juntaCatalogo(data) : col === "pendencias" ? aplicaDisp(data) : data))
+          .then((d) => {
+            if (!dono || !dono.base) {
+              if (dono) dono.base = clone(d);
+              return { ack: DB.set(col, id, d) };
+            }
+            const base = dono.base,
+              dif = REGRAS.difDoc(base, clone(d), ["historico"]);
+            if (dif.vazio) return { ack: null };
+            dono.base = clone(d);
+            return {
+              ack: DB.muda(col, id, dif.campos, dif.lista).catch((e) => {
+                dono.base = base; // não gravou: a próxima gravação manda de novo o que mudou
+                throw e.code === "not-found" ? new Error("este registro foi excluído em outro lugar") : e;
+              }),
+            };
+          });
+        const livre = prep.then(() => {}, () => {});
+        filaPrep[chave] = livre;
+        livre.then(() => filaPrep[chave] === livre && delete filaPrep[chave]);
+        const p = prep
+          .then((x) => x.ack)
           .catch((e) => {
             console.error(e);
             toast("Erro ao salvar: " + (e.code || e.message));
@@ -1294,6 +1337,11 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       };
       const cliNome = (id) => (S.clientes.find((c) => c.id === id) || {}).unidade || "(cliente removido)";
       const nAbertas = (id) => S.pendAbertas.filter((p) => p.clienteId === id).length;
+      // pendências das telas gerais (Início, busca, resumo): sem as de clientes arquivados, que não aparecem nas listas
+      const pendVivas = () => {
+        const arq = new Set(S.clientes.filter((c) => c.arquivado).map((c) => c.id));
+        return S.pendAbertas.filter((p) => !arq.has(p.clienteId));
+      };
       const novoItem = () => ({
         id: uid(),
         eqId: "",
@@ -1704,7 +1752,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             : []),
           ...(S.me.papel === "admin" ? [audEscuta()] : []),
           DB.listen("pendencias", filtro({ aberta: true }), null, (a) => {
-            S.pendAbertas = a.filter((x) => !x.desconsiderada); // desconsideradas (dispositivo VAZIO) não contam como abertas
+            S.pendAbertas = a.filter((x) => REGRAS.pendAberta(x)); // desconsideradas (dispositivo VAZIO) não contam como abertas
             softRender(["home", "clientes"]);
           }),
           DB.listen("visitas", filtro({ status: "rascunho" }), null, (a) => {
@@ -1871,10 +1919,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
   <button class="b" data-a="nv">Iniciar visita</button>`;
       }
 
-      const idadeD = (iso) => {
-        if (!iso || typeof iso !== "string") return 0;
-        return Math.max(0, Math.floor((Date.now() - new Date(iso + "T12:00:00").getTime()) / 864e5));
-      };
+      const idadeD = (iso) => REGRAS.idade(iso, hoje()); // dias corridos pela data (aberta ontem = 1 dia, a qualquer hora)
       const idadeTxt = (iso) => {
         const n = idadeD(iso);
         return n === 0 ? "aberta hoje" : n === 1 ? "aberta há 1 dia" : "aberta há " + n + " dias";
@@ -1883,7 +1928,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         q = (q || "").trim().toLowerCase();
         if (q.length < 2) return '<p class="sm">Digite ao menos 2 letras (cliente, MP, equipamento ou assunto da pendência).</p>';
         const cl = S.clientes.filter((c) => bateCli(q, c.unidade, c.mp)).slice(0, 8);
-        const pe = S.pendAbertas.filter((p) => [p.titulo, p.problema, p.diag, cliNome(p.clienteId)].join(" ").toLowerCase().includes(q)).slice(0, 8);
+        const pe = pendVivas().filter((p) => [p.titulo, p.problema, p.diag, cliNome(p.clienteId)].join(" ").toLowerCase().includes(q)).slice(0, 8);
         const vi = S.rascunhos.filter((v) => (v.clienteNome || cliNome(v.clienteId)).toLowerCase().includes(q)).slice(0, 5);
         let h = "";
         if (cl.length) h += "<b class=\"sm\">Clientes</b>" + cl.map((c) => `<div class="li" data-a="openCli" data-id="${c.id}"><div class="t"><b>${esc(c.unidade)}</b>${normMp(c.mp) ? `<span class="chip">${esc(normMp(c.mp))}</span>` : ""}</div></div>`).join("");
@@ -1893,8 +1938,9 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       }
       function vAtalhos() {
         const meu = S.rascunhos.filter((v) => v.autorId === S.user.uid && podeEditarVisita(v));
-        const mp = S.pendAbertas.filter((p) => p.criadaPorId === S.user.uid).length;
-        const vel = S.pendAbertas.filter((p) => idadeD(p.criada) > 30).length;
+        const pv = pendVivas();
+        const mp = pv.filter((p) => p.criadaPorId === S.user.uid).length;
+        const vel = pv.filter((p) => idadeD(p.criada) > 30).length;
         let b = "";
         if (meu.length) b += `<button class="b" data-a="openVisit" data-id="${meu[0].id}">Continuar visita: ${esc(meu[0].clienteNome || cliNome(meu[0].clienteId))}</button>`;
         if (pode("simulados") || pode("simulado.fazer")) b += '<button class="b o" data-a="irSim">Realizar simulado</button>';
@@ -1928,13 +1974,14 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         const lin = (l, n = 8) => l.slice(0, n).map(([k, q]) => `<div class="li" style="cursor:default"><div class="t"><span>${esc(k)}</span><span class="chip">${q}</span></div></div>`).join("") || '<p class="sm">Sem dados.</p>';
         const v = R.v || [];
         const prev = v.filter((x) => x.tipo === "preventiva").length;
-        const antigas = S.pendAbertas.filter((p) => idadeD(p.criada) > 30).length;
+        const pv = pendVivas();
+        const antigas = pv.filter((p) => idadeD(p.criada) > 30).length;
         return card(
           "Resumo dos últimos 30 dias",
-          `<p><b>${v.length}</b> visita(s): ${prev} preventiva(s) e ${v.length - prev} corretiva(s). Pendências abertas: <b>${S.pendAbertas.length}</b>${antigas ? `, sendo <b>${antigas}</b> com mais de 30 dias` : ""}.</p>
+          `<p><b>${v.length}</b> visita(s): ${prev} preventiva(s) e ${v.length - prev} corretiva(s). Pendências abertas: <b>${pv.length}</b>${antigas ? `, sendo <b>${antigas}</b> com mais de 30 dias` : ""}.</p>
   <b class="sm">Visitas por técnico</b>${lin(cont(v, (x) => x.autorNome || "(sem nome)"))}
   <b class="sm">Visitas por cliente</b>${lin(cont(v, (x) => x.clienteNome || cliNome(x.clienteId)))}
-  <b class="sm">Pendências abertas por cliente</b>${lin(cont(S.pendAbertas, (p) => cliNome(p.clienteId)))}
+  <b class="sm">Pendências abertas por cliente</b>${lin(cont(pv, (p) => cliNome(p.clienteId)))}
   <button class="b o s" data-a="resumoCarrega">Atualizar</button>`,
         );
       }
@@ -1961,7 +2008,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         const PF = S.pf || "todas";
         const pfOk = (p) => (PF === "minhas" ? p.criadaPorId === S.user.uid : PF === "antigas" ? idadeD(p.criada) > 30 : true);
         const gr = {};
-        S.pendAbertas.filter(pfOk).forEach((p) => (gr[p.clienteId] = gr[p.clienteId] || []).push(p));
+        pendVivas().filter(pfOk).forEach((p) => (gr[p.clienteId] = gr[p.clienteId] || []).push(p));
         Object.values(gr).forEach((l) => l.sort((a, b) => String(a.criada).localeCompare(String(b.criada))));
         const ids = Object.keys(gr).sort((a, b) => String(gr[a][0].criada).localeCompare(String(gr[b][0].criada)) || cliNome(a).localeCompare(cliNome(b), "pt-BR"));
         const filtros = [["todas", "Todas"], ["minhas", "Minhas"], ["antigas", "Mais de 30 dias"]].map(([k, n]) => `<button class="b s ${PF === k ? "" : "o"}" data-a="pf" data-f="${k}" style="margin:0 6px 6px 0">${n}</button>`).join("");
@@ -2111,7 +2158,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
          (ou ligados a dispositivos/tipos que saíram do inventário) são apagados; fica só o que vem do inventário. */
       function planoPuxa(c) {
         // canal/posição VAZIO não é equipamento: não entra nem na contagem dos grupos
-        const todos = invDoCliente(c).filter((d) => d.status !== "VAZIO");
+        const todos = REGRAS.ativos(invDoCliente(c));
         const L = todos.filter((d) => d.tipoCat && S.cat.tipos.some((t) => t.id === d.tipoCat));
         const semTipo = todos.length - L.length;
         const grupos = {};
@@ -2248,15 +2295,8 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       /* ---- Inventário (inventario.html): a pendência escolhe o dispositivo e pode mudar a situação dele ---- */
       const SIT_DISP = ["ONLINE", "OPERANDO", "FALHA", "OFFLINE"];
       // causas de falha (a mesma lista está no inventário). O "problema" é o caso real (ex.: Fibra 01 – ETE), guardado no inventário do cliente.
-      const CAUSAS = [
-        ["diag", "—", "A diagnosticar"], ["fibra", "Infraestrutura de rede", "Fibra rompida"], ["cabo", "Infraestrutura de rede", "Cabo de rede rompido"], ["switch", "Infraestrutura de rede", "Switch / PoE com defeito"], ["radio", "Infraestrutura de rede", "Rádio / antena"], ["conector", "Infraestrutura de rede", "Conector / patch cord"],
-        ["alim", "Energia", "Falta de alimentação"], ["fonte", "Energia", "Fonte queimada"], ["nobreak", "Energia", "Nobreak / estabilizador"], ["disjuntor", "Energia", "Disjuntor desarmado"],
-        ["defeito", "Dispositivo", "Dispositivo com defeito (troca)"], ["lente", "Dispositivo", "Lente / visão comprometida"],
-        ["ip", "Configuração", "IP em conflito / rede"], ["senha", "Configuração", "Senha / usuário"], ["firmware", "Configuração", "Firmware"], ["canal", "Configuração", "Canal mal configurado no NVR"],
-        ["hd", "Gravação", "HD cheio ou com defeito"], ["nvr", "Gravação", "NVR / DVR travado ou com defeito"],
-        ["obra", "Externo", "Obra no local"], ["desligado", "Externo", "Desligado pelo cliente"], ["vandal", "Externo", "Vandalismo"], ["removido", "Externo", "Dispositivo removido"], ["outro", "Outros", "Outro"],
-      ].map(([id, g, n]) => ({ id, g, n }));
-      const nomeCausa = (id) => (CAUSAS.find((x) => x.id === id) || CAUSAS[0]).n;
+      const { CAUSAS, ST_OK: SIT_OK, sisCat: sisCatDe, ehQuadro: ehQuadroD } = REGRAS; // mesmas regras do inventário (regras.js)
+      const nomeCausa = (id) => REGRAS.causaDe(id).n;
       function campoCausa(b, c) {
         const sel = fSel(b + ".causa", "Causa do problema", CAUSAS.map((x) => [x.id, x.g === "—" ? x.n : `${x.g} · ${x.n}`]));
         const ci = c && S.invCli[c.id];
@@ -2267,11 +2307,9 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       }
       // cria um problema novo no inventário do cliente (a partir da pendência)
       async function criaProblema(c, nome, causa) {
-        const meta = await DB.get("inventarioMeta", c.id);
-        if (!meta) throw new Error("o cliente não tem inventário");
         const x = { id: uid(), causa: causa || "diag", nome, status: "aberto", obs: "", localId: "", localTag: "", criadoEm: hoje(), criadoPor: S.me.nome || "", atualizadoEm: bd(hoje()), atualizadoPor: S.me.nome || "" };
-        meta.problemas = [...(meta.problemas || []), x];
-        await DB.set("inventarioMeta", c.id, meta);
+        // sobre o que está no banco agora: não apaga problema ou decisão que outra pessoa acabou de salvar
+        if (!(await DB.atualiza("inventarioMeta", c.id, (meta) => void (meta.problemas = [...(meta.problemas || []), x])))) throw new Error("o cliente não tem inventário");
         const ci = S.invCli[c.id];
         if (ci) ci.probs = [...(ci.probs || []), x];
         if (DB.audit) DB.audit("registrou problema", "inventarioMeta", c.id, `${c.unidade || ""} · ${nome}`);
@@ -2292,7 +2330,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             const itens = [];
             docs.forEach((d) =>
               (d.itens || []).forEach((it) =>
-                itens.push({ id: it.id, sis: d.sistema, tag: it.tag || "", ip: it.ip || "", pav: it.pav || "", tipo: it.tipo || "", status: it.status || "", quadro: it.quadro || "", tipoCat: it.tipoCat || mapa[`${d.sistema}|${String(it.tipo || "").toUpperCase()}`] || "" }),
+                itens.push({ id: it.id, sis: d.sistema, tag: it.tag || "", ip: it.ip || "", pav: it.pav || "", tipo: it.tipo || "", status: REGRAS.normStatus(it.status), quadro: it.quadro || "", tipoCat: it.tipoCat || mapa[`${d.sistema}|${String(it.tipo || "").toUpperCase()}`] || "" }),
               ),
             );
             const probs = ((meta && meta.problemas) || []).filter((x) => !x.excluido);
@@ -2307,9 +2345,6 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         })();
         return [];
       }
-      // sistemas do inventário que têm outro nome no catálogo
-      const SIS_INV_CAT = { "AUTOMAÇÃO": "SSCU", "AUTOMACAO": "SSCU", "SONORIZAÇÃO": "SSON", "SONORIZACAO": "SSON" };
-      const sisCatDe = (sis) => SIS_INV_CAT[String(sis || "").toUpperCase()] || sis;
       const cliDoPath = (b) => (b.startsWith("pc.") ? S.cli : S.vcli);
       // dispositivos oferecidos para a pendência: só os do sistema dela, com os do mesmo tipo primeiro
       function listaDisp(b, c) {
@@ -2349,31 +2384,21 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         let sit = atual ? fSel(b + ".dispStatus", "Situação do dispositivo (vai para o inventário)", [["", "— não alterar —"], ...SIT_DISP.map((x) => [x, x])]) : "";
         if (atual && ehQuadroD(atual)) {
           const lig = ligadosD(L, atual),
-            sr = lig.filter((d) => SEM_REDE_D.includes(d.status));
+            sr = lig.filter(REGRAS.semRede);
           sit += `<div class="sm" style="grid-column:1/-1">Quadro de distribuição: ${lig.length} dispositivo(s) ligado(s), <b>${sr.length} sem rede</b>${sr.length ? ": " + sr.slice(0, 40).map((d) => esc(d.tag || d.id)).join(", ") + (sr.length > 40 ? "…" : "") : ""}. Ao marcar ONLINE, o sistema pergunta se eles voltam junto.</div>`;
         }
         return { inp, sit };
       }
       // quadros de distribuição: dispositivos do tipo QUADRO…; os outros dizem de qual quadro recebem rede (campo quadro = TAG do quadro)
-      const ehQuadroD = (d) => /QUADRO|SWITCH/i.test(semAc(d && d.tipo));
-      const nQ = (x) => semAc(x || "").toUpperCase().trim();
-      const ligadosD = (L, q) => L.filter((d) => d.quadro && nQ(d.quadro) === nQ(q.tag) && d.id !== q.id);
-      const SEM_REDE_D = ["OFFLINE", "FALHA"];
+      const ligadosD = (L, q) => REGRAS.ligadosAo({ x: { itens: L } }, q).map((x) => x.it); // sem os VAZIO
       // quadro voltou: pergunta e devolve para ONLINE os dispositivos ligados a ele que estavam sem rede
       // situação mudada pelo diário: acerta também o resumo do inventário (cartões da lista de inventários e comando de voz)
       async function ajustaResumoD(clienteId, trocas) {
         if (!clienteId || !trocas.length) return;
         try {
           await DB.atualiza("inventarioMeta", clienteId, (m) => {
-            const st = m.resumo && m.resumo.status;
-            if (!st) return false;
-            trocas.forEach(([a, b]) => {
-              const ka = a || "-",
-                kb = b || "-";
-              st[ka] = Math.max(0, (st[ka] || 0) - 1);
-              if (!st[ka]) delete st[ka];
-              st[kb] = (st[kb] || 0) + 1;
-            });
+            if (!m.resumo || !m.resumo.status) return false;
+            trocas.forEach(([sis, a, b]) => REGRAS.trocaNoResumo(m.resumo, sis, a, b));
             const d = new Date();
             m.atualizadoEm = `${bd(hoje())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
             m.atualizadoPor = S.me.nome || "";
@@ -2387,7 +2412,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           L = ci ? ci.itens : [];
         const q = L.find((d) => d.id === p.dispId);
         if (!q || !ehQuadroD(q)) return;
-        const sr = ligadosD(L, q).filter((d) => SEM_REDE_D.includes(d.status));
+        const sr = ligadosD(L, q).filter(REGRAS.semRede);
         if (!sr.length || !confirm(`O quadro ${q.tag} voltou (${p.dispStatus}).\n\nMarcar também como ONLINE os ${sr.length} dispositivo(s) ligados a ele que estão sem rede?`)) return;
         const porSis = {};
         sr.forEach((d) => (porSis[d.sis] = porSis[d.sis] || []).push(d.id));
@@ -2404,8 +2429,8 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
               k = 0;
               tr = [];
               (doc.itens || []).forEach((it) => {
-                if (!ids.includes(it.id) || !SEM_REDE_D.includes(it.status)) return;
-                tr.push([it.status, "ONLINE"]);
+                if (!ids.includes(it.id) || !REGRAS.semRede(it)) return;
+                tr.push([sis, it.status, "ONLINE"]);
                 it.statusOrigem = { pendId: p.id, titulo: "Quadro " + q.tag + " voltou", antes: it.status, depois: "ONLINE", em: quando, por: S.me.nome || "" };
                 it.status = "ONLINE";
                 it.alteradoEm = quando;
@@ -2420,6 +2445,10 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             trocas.push(...tr);
           });
         await ajustaResumoD(p.clienteId, trocas);
+        // as pendências abertas desses dispositivos passam a mostrar a situação nova (a conclusão continua com quem atender)
+        const volta = new Set(sr.map((d) => d.id));
+        for (const x of S.pendAbertas.filter((y) => y.clienteId === p.clienteId && y.id !== p.id && volta.has(y.dispId)))
+          await DB.muda("pendencias", x.id, { dispStatus: "ONLINE", dispAplicado: `${x.dispId}|ONLINE` }, { historico: [{ data: hoje(), hora: horaHM(), ts: Date.now(), status: "Atualizada", por: S.me.nome || "", alt: [{ c: "Situação do dispositivo", de: x.dispStatus || "", para: "ONLINE" }] }] }).catch((e) => console.warn("situação na pendência", x.id, e.code || e.message));
         sr.forEach((d) => (d.status = "ONLINE"));
         if (DB.audit) DB.audit("quadro voltou: dispositivos ligados para ONLINE", "inventario", p.clienteId, `${q.tag} · ${n}`);
         toast(`${n} dispositivo(s) do quadro ${q.tag} voltaram para ONLINE no inventário`);
@@ -2460,7 +2489,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             });
             if (!achou) throw new Error("dispositivo não encontrado no inventário");
             if (mudou && DB.audit) DB.audit("situação do dispositivo pela pendência", "inventario", id, `${p.dispId} ${antes || "—"} → ${p.dispStatus} · ${p.titulo || ""}`);
-            if (mudou) await ajustaResumoD(p.clienteId, [[antes, p.dispStatus]]);
+            if (mudou) await ajustaResumoD(p.clienteId, [[p.dispSis, antes, p.dispStatus]]);
           });
           p.dispAplicado = chave;
           [...(S.pc || []), ...((S.visit && S.visit.pend) || [])].forEach((x) => x.id === p.id && (x.dispAplicado = chave));
@@ -2479,15 +2508,16 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         }
         return p;
       }
-      const SIT_OK = ["ONLINE", "OPERANDO"];
       // ao concluir: se o dispositivo ficou como OFFLINE/FALHA, pergunta se volta para ONLINE
       function perguntaOnline(p, cliId) {
         if (!p || !p.dispId) return false;
         const ci = S.invCli[cliId || p.clienteId],
           L = ci ? ci.itens : [];
         const d = L.find((x) => x.id === p.dispId);
-        const agora = p.dispStatus || (d && d.status) || "";
-        if (!agora || SIT_OK.includes(agora)) return false;
+        // vale a situação escolhida agora na pendência; se ela já foi aplicada, vale a do inventário (pode ter mudado depois)
+        const pedida = p.dispStatus && p.dispAplicado !== `${p.dispId}|${p.dispStatus}` ? p.dispStatus : "";
+        const agora = pedida || (d ? d.status : p.dispStatus) || "";
+        if (!agora || SIT_OK.includes(agora) || agora === "VAZIO") return false;
         if (!confirm(`O dispositivo ${p.dispTag || p.dispId} está como ${agora} no inventário.\n\nMarcar como ONLINE ao concluir?`)) return false;
         p.dispStatus = "ONLINE";
         return true;
@@ -2655,7 +2685,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
                   st = v.ver[e.id] || {};
                 const fechado = compacto && !(S.eqAtvAb || {})[e.id];
                 return (
-                  `<div class="eq">${fChk(`visit.ver.${e.id}.off`, `<b>${esc(e.nome)}</b> <small>${esc(e.local)}</small>`, { inv: true, r: true })}` +
+                  `<div class="eq">${fChk(`visit.ver.${e.id}.off`, `<b>${esc(nomeEq(c, e))}</b> <small>${esc(e.local)}</small>`, { inv: true, r: true })}` +
                   (compacto && !st.off ? `<button class="b o s" data-a="eqAtv" data-e="${esc(e.id)}" style="margin:2px 0 4px">${fechado ? "Atividades e status ▸" : "Fechar ▴"}</button>${fechado && (Object.values(st.no || {}).some(Boolean) || (st.st && st.st !== STATUS_EQ[0])) ? ' <span class="chip warn">alterado</span>' : ""}` : "") +
                   (st.off || fechado
                     ? ""
@@ -2688,9 +2718,14 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
          Fica em visit.ver[eqId].sel = [ids do inventário]. Vazio = ainda não escolhidos (relatório sai só com o grupo). */
       function dispsDoGrupo(c, e) {
         return invDoCliente(c)
-          .filter((d) => d.tipoCat === e.invTipo && d.status !== "VAZIO")
-          .sort((a, b) => String(a.pav).localeCompare(String(b.pav), "pt") || String(a.tag).localeCompare(String(b.tag), "pt", { numeric: true }));
+          .filter((d) => d.tipoCat === e.invTipo && !REGRAS.ehVazio(d))
+          .sort((a, b) => REGRAS.cmpPav(a.pav, b.pav) || String(a.tag).localeCompare(String(b.tag), "pt", { numeric: true }));
       }
+      // nome do equipamento; no grupo do inventário a quantidade é contada agora (o nome gravado pode ser de antes de um dispositivo virar VAZIO)
+      const nomeEq = (c, e) => {
+        const n = e.invTipo ? dispsDoGrupo(c, e).length : 0;
+        return n ? `${tp(e.tipo).nome} (${n})` : e.nome;
+      };
       function selInvBloco(e, st) {
         if (!e.invTipo) return "";
         const c = S.vcli;
@@ -2735,11 +2770,14 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       }
       // nome e TAGs do grupo no relatório quando a preventiva foi em parte dele
       function grupoNoRelatorio(c, e, st) {
-        if (!e.invTipo || !(st.sel || []).length) return null;
-        const ds = invDoCliente(c).filter((d) => d.tipoCat === e.invTipo && d.status !== "VAZIO");
+        if (!e.invTipo) return null;
+        const ds = dispsDoGrupo(c, e);
         const m = new Map(ds.map((d) => [d.id, d]));
-        const ord = new Map(dispsDoGrupo(c, e).map((d, i) => [d.id, i]));
-        const tags = st.sel
+        const ord = new Map(ds.map((d, i) => [d.id, i]));
+        // dispositivo marcado que virou VAZIO ou saiu do inventário não entra no relatório
+        const sel = (st.sel || []).filter((id) => !ds.length || m.has(id));
+        if (!sel.length) return { nome: nmEq({ ...e, nome: nomeEq(c, e) }), disp: [] };
+        const tags = sel
           .slice()
           .sort((a, b) => (ord.has(a) ? ord.get(a) : 1e9) - (ord.has(b) ? ord.get(b) : 1e9))
           .map((id) => (m.get(id) ? m.get(id).tag || id : id));
@@ -2983,7 +3021,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         return e ? nmEq(e) : "";
       };
       const noPeriodo = (d, de, ate) => (!de && !ate) || (!!d && (!de || d >= de) && (!ate || d <= ate));
-      const diasEntre = (a, b) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 864e5) : "");
+      const diasEntre = REGRAS.diasEntre;
       const tecV = (v) => v.autorNome || v.tecnicos || "(sem técnico)";
       const tecP = (p) => p.criadaPorNome || "(sem registro)";
       const nomeCliRel = (id, nome) => (S.clientes.find((c) => c.id === id) || {}).unidade || nome || "(cliente removido)";
@@ -3066,8 +3104,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       function relTotais() {
         const v = relVisitas(),
           p = relPend();
-        const conc = p.filter((x) => !x.aberta && x.concluidaEm),
-          dias = conc.map((x) => diasEntre(x.criada, x.concluidaEm)).filter((x) => x !== "");
+        const media = REGRAS.diasParaConcluir(p);
         return {
           v,
           p,
@@ -3078,7 +3115,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           np: p.length,
           ab: p.filter((x) => x.aberta).length,
           co: p.filter((x) => !x.aberta).length,
-          media: dias.length ? Math.round((dias.reduce((a, b) => a + b, 0) / dias.length) * 10) / 10 : null,
+          media: media === null ? null : Math.round(media * 10) / 10,
         };
       }
       const relEquipeTxt = () => (S.me.papel === "admin" ? (S.eqSel ? eqNome(S.eqSel) : "Todas as equipes") : eqNome(S.me.equipeId));
@@ -3994,7 +4031,8 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           later("visit:" + v.id, () => gravar("visitas", v.id, v));
         } else if (root === "cli") {
           const c = S.cli;
-          later("cli:" + c.id, () => gravar("clientes", c.id, c));
+          const dono = S.cliDono;
+          later("cli:" + c.id, () => gravar("clientes", c.id, c, dono));
         } else if (root === "cat") {
           const c = S.cat;
           later("cat", () => gravar("catalogo", "dados", c));
@@ -4212,10 +4250,10 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           const d = L.find((x) => x.id === t);
           // um dispositivo = uma pendência aberta (do MESMO cliente: os IDs do inventário se repetem entre clientes, ex.: CFTV-0028)
           const meuId = val(b + ".id") || val(b + ".pendId") || "";
-          const outra = d && [...(S.pendAbertas || []), ...(S.pc || []), ...((S.visit && S.visit.pend) || [])].find((p) => p.aberta && !p.desconsiderada && p.dispId === d.id && p.id !== meuId && (!p.clienteId || !cliP || p.clienteId === cliP.id));
+          const outra = d && [...(S.pendAbertas || []), ...(S.pc || []), ...((S.visit && S.visit.pend) || [])].find((p) => REGRAS.pendAberta(p) && p.dispId === d.id && p.id !== meuId && (!p.clienteId || !cliP || p.clienteId === cliP.id));
           if (outra) {
             // central, painel, controladora, NVR/DVR e servidor podem ter vários problemas diferentes ao mesmo tempo (ex.: laços de uma central)
-            const multiplo = /CENTRAL|PAINEL|CONTROLADORA|NVR|DVR|SERVIDOR/.test(semAc(`${d.tipo} ${d.tag}`).toUpperCase());
+            const multiplo = REGRAS.variasPendencias(d);
             if (!multiplo || !confirm(`${d.tag || d.id} já tem pendência aberta ("${outra.titulo || "sem título"}").\n\nÉ um problema DIFERENTE neste equipamento? OK para abrir outra pendência; Cancelar para usar a que já existe.`)) {
               e.target.value = val(b + ".dispId") || "";
               return void toast(`${d.tag || d.id} já tem pendência aberta ("${outra.titulo || "sem título"}"). Use essa pendência em vez de abrir outra.`);
@@ -4343,12 +4381,18 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         const f = fCli(S.cli);
         // só as pendências vêm de início; as visitas (documentos grandes) só são lidas quando a aba "Visitas" é aberta
         // pendência "desconsiderada" (dispositivo marcado como VAZIO no inventário) não é aberta nem concluída: fica fora das listas
-        const p = (await DB.list("pendencias", f)).filter((x) => !x.desconsiderada);
+        // o que acabou de ser alterado aqui vai antes de reler (sem internet não espera: o banco local já tem)
+        if (gravPend.size && navigator.onLine !== false) await Promise.race([Promise.all([...gravPend]), sleep(3000)]);
+        const p = (await DB.list("pendencias", f)).filter((x) => REGRAS.pendVale(x));
         if (!S.cli || S.cli.id !== id) return;
         if (S.cliExc) S.hist = [];
         S.pc = p;
         S.pcBase = {};
-        p.forEach((x) => (S.pcBase[x.id] = baseP(x)));
+        S.pcDono = {};
+        p.forEach((x) => {
+          S.pcBase[x.id] = baseP(x);
+          S.pcDono[x.id] = { base: clone(x) };
+        });
         if (
           S.view === "cliente" &&
           (S.tab === "visitas" || S.tab === "pendencias" || S.tab === "concluidas") &&
@@ -4360,6 +4404,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         const c = S.clientes.find((x) => x.id === id);
         if (!c) return;
         S.cli = clone(c);
+        S.cliDono = { base: clone(c) };
         S.cli.eqs = S.cli.eqs || [];
         invDoCliente(S.cli); // já busca o inventário (lista de dispositivos pronta quando precisar)
         S.cliExc = null;
@@ -4385,8 +4430,11 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           const c = await DB.get("clientes", a.clienteId);
           if (!c) return toast("Cliente não encontrado.");
           S.cli = c;
+          S.cliDono = { base: clone(c) };
           S.cli.eqs = S.cli.eqs || [];
+          invDoCliente(S.cli);
           S.cliExc = a;
+          S.vsL = S.vs = null;
           S.tab = "dados";
           S.vf = { d: "", m: "", a: "" };
           S.hist = null;
@@ -4555,8 +4603,10 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           p.historico = [...(p.historico || []), { data: hoje(), hora: horaHM(), ts: Date.now(), status: "Atualizada", por: S.me.nome, alt: dif }];
           S.pcBase[p.id] = baseP(p);
         }
-        gravar("pendencias", p.id, semTransitorios(p));
+        gravaPc(p);
       }
+      // grava a pendência aberta na tela do cliente (só o que mudou desde que ela veio do banco)
+      const gravaPc = (p) => gravar("pendencias", p.id, semTransitorios(p), ((S.pcDono = S.pcDono || {})[p.id] = S.pcDono[p.id] || { base: null }));
       const dispDe = (it) => ({ dispId: it.dispId || "", dispSis: it.dispSis || "", dispTag: it.dispTag || "", dispIp: it.dispIp || "", dispPav: it.dispPav || "", dispStatus: it.dispStatus || "", causa: it.causa || "diag", problemaId: it.problemaId || "", problemaNome: it.problemaNome || "" });
       const pushHist = (p, e) => {
         p.historico = (p.historico || []).filter((h) => h.visitaId !== e.visitaId);
@@ -4592,27 +4642,40 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           if (falta.length && !confirm("Ainda falta:\n- " + falta.join("\n- ") + "\n\nGerar o relatório mesmo assim?")) return;
         }
         try {
+          const fora = new Set(); // pendências que saem do relatório: excluídas ou desconsideradas (dispositivo VAZIO) com a visita aberta
+          // concluída por outra pessoa enquanto esta visita estava aberta (não foi nesta visita): continua concluída
+          const concFora = (cur) => !cur.aberta && !(cur.historico || []).some((h) => h.visitaId === v.id && h.status === "Concluída");
           for (const p of v.pend) {
             // pendências já existentes (e novas digitadas na visita)
             if (!podeEditarPend(p)) {
               // pendência de outro técnico: ações, solução, observação e texto livre, sobre a versão atual do banco
               const cur = await DB.get("pendencias", p.id);
-              if (!cur) continue;
+              if (!cur || (cur.desconsiderada && !p.concluir) || (concFora(cur) && !p.concluir)) {
+                fora.add(p.id);
+                continue;
+              }
+              const dono = { base: clone(cur) };
               const antes = baseP(cur);
               CAMPOS_OUTRO.forEach((k) => mudouNaVisita(p, k) && p[k] !== undefined && (cur[k] = p[k]));
               const dif = difPend(antes, cur);
-              if (p.concluir && cur.aberta) {
+              if (p.concluir && (cur.aberta || cur.desconsiderada)) {
                 cur.aberta = false;
+                if (cur.desconsiderada) cur.desconsiderada = false; // concluída de verdade nesta visita
                 cur.concluidaEm = data;
                 cur.concluidaPorId = S.user.uid;
                 cur.concluidaPorNome = S.me.nome;
                 pushHist(cur, { data, hora: horaHM(), ts: Date.now(), visitaId: v.id, status: "Concluída", por: S.me.nome, alt: dif });
               } else if (dif.length) pushHist(cur, { data, hora: horaHM(), ts: Date.now(), visitaId: v.id, status: "Atualizada", por: S.me.nome, alt: dif });
-              gravar("pendencias", cur.id, cur);
+              gravar("pendencias", cur.id, cur, dono);
               continue;
             }
-            const cur0 = p.nova ? null : await DB.get("pendencias", p.id).catch(() => null);
-            if (!p.nova && !cur0) continue; // apagada no banco enquanto a visita estava aberta
+            const cur0 = p.nova ? null : await DB.get("pendencias", p.id);
+            // apagada no banco, dispositivo que virou VAZIO ou já concluída por outra pessoa enquanto a visita estava aberta: não volta por causa da visita
+            if (!p.nova && (!cur0 || ((cur0.desconsiderada || concFora(cur0)) && !p.concluir))) {
+              fora.add(p.id);
+              continue;
+            }
+            const dono = cur0 ? { base: clone(cur0) } : null;
             if (cur0) {
               // começa da versão do banco e traz só o que foi alterado nesta visita
               const base = { ...cur0, concluir: p.concluir };
@@ -4620,12 +4683,12 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
               Object.keys(p).forEach((k) => delete p[k]);
               Object.assign(p, base);
             }
-            if (cur0 && cur0.desconsiderada && !p.concluir) continue; // dispositivo virou VAZIO: não reabre por causa da visita
             const dif0 = cur0 ? difPend(cur0, p) : [];
             p.clienteId = c.id;
             p.equipeId = c.equipeId;
             p.aberta = !p.concluir;
             if (p.concluir) {
+              if (p.desconsiderada) p.desconsiderada = false; // concluída de verdade nesta visita
               p.concluidaEm = data;
               p.concluidaPorId = S.user.uid;
               p.concluidaPorNome = S.me.nome;
@@ -4635,19 +4698,22 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
               delete p.concluidaPorNome;
             }
             pushHist(p, { data, hora: horaHM(), ts: Date.now(), visitaId: v.id, status: p.concluir ? "Concluída" : p.nova ? "Aberta" : "Atualizada", por: S.me.nome, alt: dif0 });
-            gravar("pendencias", p.id, semTransitorios(p));
+            const nova = p.nova;
+            gravar("pendencias", p.id, semTransitorios(p), dono);
+            if (nova) delete p.nova; // já está no banco: se a visita for encerrada de novo, atualiza em vez de criar outra vez
           }
           // um dispositivo = uma pendência aberta (centrais/painéis/controladoras/NVR: uma por problema)
-          const abertasCli = (S.pendAbertas || []).filter((x) => x.clienteId === c.id && x.aberta && !x.desconsiderada);
+          const abertasCli = (S.pendAbertas || []).filter((x) => x.clienteId === c.id && REGRAS.pendAberta(x));
           const criadasAqui = {};
           const nTxt = (x) => semAc(String(x || "")).toUpperCase().replace(/\s+/g, " ").trim();
           for (const it of v.itens) {
             // corretivas não resolvidas viram pendência
             let old = it.pendId ? await DB.get("pendencias", it.pendId) : null;
             let juntou = null;
+            const donoIt = old ? { base: clone(old) } : null;
             if (!it.resolvido && !it.pendId && it.dispId) {
               const d = invDoCliente(c).find((x) => x.id === it.dispId);
-              const multiplo = /CENTRAL|PAINEL|CONTROLADORA|NVR|DVR|SERVIDOR/.test(semAc(`${(d && d.tipo) || ""} ${it.dispTag || ""}`).toUpperCase());
+              const multiplo = REGRAS.variasPendencias({ tipo: d && d.tipo, tag: (d && d.tag) || it.dispTag });
               const mesmo = (x) => !multiplo || nTxt(x.problema || x.titulo) === nTxt(it.problema || it.titulo);
               const ex = (criadasAqui[it.dispId] || []).find(mesmo) || abertasCli.find((x) => x.dispId === it.dispId && mesmo(x));
               if (ex) {
@@ -4657,12 +4723,13 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             }
             if (juntou) {
               // junta o atendimento na pendência que já existe (só ações, observação e histórico: vale para qualquer perfil)
-              const p = juntou;
+              const p = juntou,
+                donoJ = { base: clone(juntou) };
               p.acoes = [...new Set([...(p.acoes || []), ...(it.acoes || [])])];
               const extra = [it.problema && nTxt(it.problema) !== nTxt(p.problema) ? "Problema: " + it.problema : "", it.diag ? "Diagnóstico: " + it.diag : "", it.texto || "", it.obs || ""].filter(Boolean).join("\n");
               if (extra) p.obs = [p.obs, `Visita de ${bd(data)}: ${extra}`].filter(Boolean).join("\n");
               pushHist(p, { data, hora: horaHM(), ts: Date.now(), visitaId: v.id, status: it.status || "Atualizada", por: S.me.nome + " (atendimento da visita juntado: mesmo dispositivo)" });
-              gravar("pendencias", p.id, p);
+              gravar("pendencias", p.id, p, donoJ);
               continue;
             }
             if (!it.resolvido) {
@@ -4693,9 +4760,9 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
                 status: it.status || "",
                 aberta: true,
               });
-              delete p.concluidaEm;
-              pushHist(p, { data, visitaId: v.id, status: it.status || "" });
-              gravar("pendencias", p.id, p);
+              ["concluidaEm", "concluidaPorId", "concluidaPorNome"].forEach((k) => delete p[k]);
+              pushHist(p, { data, hora: horaHM(), ts: Date.now(), visitaId: v.id, status: it.status || (old ? "Atualizada" : "Aberta"), por: S.me.nome });
+              gravar("pendencias", p.id, p, donoIt);
               if (it.dispId) (criadasAqui[it.dispId] = criadasAqui[it.dispId] || []).push(p);
             } else {
               // resolvida na própria visita: fica registrada como pendência concluída (aberta e concluída no mesmo dia)
@@ -4715,22 +4782,24 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
               });
               if (!old) pushHist(p, { data, hora: horaHM(), ts: Date.now() - 1, visitaId: v.id + ":a", status: "Aberta", por: S.me.nome });
               pushHist(p, { data, hora: horaHM(), ts: Date.now(), visitaId: v.id, status: "Concluída", por: S.me.nome, alt: old ? difPend(antes, p) : [] });
-              gravar("pendencias", p.id, p);
+              gravar("pendencias", p.id, p, donoIt);
             }
           }
+          if (fora.size) v.pend = v.pend.filter((p) => !fora.has(p.id));
           v.snap = makeSnap(v, c);
           v.status = "encerrada";
           v.encerradaEm = Date.now();
           v.clienteNome = c.unidade;
           gravar("visitas", v.id, v);
           const cf = await DB.get("clientes", c.id);
-          if (cf && (!cf.ultimaVisita || cf.ultimaVisita < data)) {
+          if (cf && (!cf.ultimaVisita || cf.ultimaVisita <= data)) {
+            const donoC = { base: clone(cf) };
             cf.ultimaVisita = data;
             if (v.tipo === "preventiva") cf.ultimaVisitaDados = { sis: clone(v.sis || {}), ini: v.ini || "", fim: v.fim || "", hora: v.hora || "" };
-            gravar("clientes", c.id, cf);
+            gravar("clientes", c.id, cf, donoC);
           }
           await gerarDocx(v.snap);
-          toast("Relatório gerado");
+          toast("Relatório gerado" + (fora.size ? ` · ${fora.size} pendência(s) ficaram de fora: já tinham sido concluídas, excluídas ou desconsideradas (dispositivo VAZIO)` : ""));
           render();
           if (v.excecao && v.autorizacaoId) {
             // termina o acesso temporário depois que tudo foi gravado
@@ -4969,6 +5038,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           S.tab = el.dataset.t;
           if (S.tab === "acesso") S.autCli = null;
           render();
+          flushAll();
           if (S.tab === "visitas" || S.tab === "pendencias" || S.tab === "concluidas") loadClientData(S.cli.id).catch(console.error);
         },
         archCli() {
@@ -4988,11 +5058,11 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           const c = S.cli;
           const P = planoPuxa(c);
           c.eqs = c.eqs || [];
+          if (P.remove.length && !confirm(`Substituir pelo inventário? ${P.remove.length} equipamento(s) criado(s) à mão ou fora do inventário serão apagados deste cliente.`)) return;
           P.muda.forEach(([e, x]) => {
             Object.assign(e, { nome: x.nome, ...(x.invId ? { invId: x.invId } : {}), ...(x.invTipo ? { invTipo: x.invTipo } : {}) });
             if (!e.local && x.local) e.local = x.local;
           });
-          if (P.remove.length && !confirm(`Substituir pelo inventário? ${P.remove.length} equipamento(s) criado(s) à mão ou fora do inventário serão apagados deste cliente.`)) return;
           const rm = new Set(P.remove);
           c.eqs = c.eqs.filter((e) => !rm.has(e));
           P.novos.forEach((x) => c.eqs.push({ id: uid(), perfil: 0, ...x }));
@@ -5191,7 +5261,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           S.pc.push(p);
           S.pcBase = S.pcBase || {};
           S.pcBase[p.id] = baseP(p);
-          gravar("pendencias", p.id, p);
+          gravaPc(p);
           render();
         },
         pcClose(el) {
@@ -5204,7 +5274,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           p.concluidaPorId = S.user.uid;
           p.concluidaPorNome = S.me.nome;
           p.historico = [...(p.historico || []), { data: hoje(), hora: horaHM(), ts: Date.now(), status: "Concluída", por: S.me.nome }];
-          gravar("pendencias", p.id, semTransitorios(p));
+          gravaPc(p);
           toast("Pendência concluída. Ela está na aba Concluídas.");
           render();
         },
@@ -5216,7 +5286,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           delete p.concluidaPorId;
           delete p.concluidaPorNome;
           p.historico = [...(p.historico || []), { data: hoje(), hora: horaHM(), ts: Date.now(), status: "Reaberta", por: S.me.nome }];
-          gravar("pendencias", p.id, semTransitorios(p));
+          gravaPc(p);
           toast("Pendência reaberta. Ela voltou para a aba Pendências.");
           render();
         },
@@ -5681,7 +5751,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
 
       /* ---- dados do servidor que já estão no inventário (bloco SERVIDOR da planilha do SCA) ---- */
       function vsDoInventario(doc) {
-        const L = (doc && doc.itens) || [];
+        const L = REGRAS.ativos(doc && doc.itens);
         const ehSrv = (i) => /\b(SERVIDOR|SERVER|COMPUTADOR)\b/.test(semAc(`${i.tipo} ${i.tag}`).toUpperCase()) || /servidor/i.test(((S.cat.tipos || []).find((t) => t.id === i.tipoCat) || {}).nome || "");
         const srv = L.filter(ehSrv);
         if (!srv.length) return null;
@@ -6505,10 +6575,13 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         // ---- rodapé do relatório
         const mi = (s) => {
             const [h, m] = (s || "").split(":");
-            return +h * 60 + +m;
+            return s ? +h * 60 + +m : NaN;
           },
-          tt = mi(sn.fim) - mi(sn.ini);
-        const tot = isNaN(tt) || tt < 0 ? "" : pad(Math.floor(tt / 60)) + ":" + pad(tt % 60),
+          t0 = mi(sn.fim) - mi(sn.ini),
+          virou = t0 < 0, // terminou depois da meia-noite: término no dia seguinte
+          tt = virou ? t0 + 1440 : t0,
+          dataFim = virou ? new Date(Date.parse(sn.data + "T12:00:00Z") + 864e5).toISOString().slice(0, 10) : sn.data;
+        const tot = isNaN(tt) ? "" : pad(Math.floor(tt / 60)) + ":" + pad(tt % 60),
           fc = [1700, 3402, 1300, 1700, 1898];
         const foot = Tb(
           [
@@ -6523,7 +6596,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
               Lb("Executado por:", fc[0]),
               C([P(R(cab.exec))], fc[1]),
               Lb("TÉRMINO", fc[2]),
-              Lb("Data: " + bd(sn.data), fc[3]),
+              Lb("Data: " + bd(dataFim), fc[3]),
               C([P(R("Hora: " + sn.fim))], fc[4]),
             ]),
             TR([
@@ -6614,7 +6687,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             },
           ],
         });
-        const nome = cab.unidade
+        const nome = (cab.unidade || "Cliente")
           .normalize("NFD")
           .replace(/[̀-ͯ]/g, "")
           .replace(/[^\w]+/g, "_")

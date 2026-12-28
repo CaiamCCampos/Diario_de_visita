@@ -7344,6 +7344,8 @@ label.sdcam { display: inline-block; }
         if (mudou) afterChange("sd");
       }
       // resumo de cada seção (aparece à direita do título): [classe, texto]
+      // não conformidades: dispositivos, apontamentos em texto, interfaces da tabela e interfaces em texto (menu e seção usam esta mesma conta)
+      const sdTotalNc = (e) => ["nc", "nctx", "inter", "intx"].reduce((n, k) => n + ((e.ev || {})[k] || []).length, 0);
       function sdResumo(k) {
         const e = S.sd;
         const nf = (...ks) => ks.reduce((n, x) => n + (e.fotos[x] || []).length, 0);
@@ -7365,7 +7367,7 @@ label.sdcam { display: inline-block; }
         if (k === "rep") return R("", junta(String(e.ev.rep.length), ft("repet")));
         if (k === "press") return R(nf("press") ? "ok" : "", ft("press") || "sem foto");
         if (k === "nc") {
-          const n = e.ev.nc.length + e.ev.inter.length + (e.ev.nctx || []).length + (e.ev.intx || []).length;
+          const n = sdTotalNc(e);
           return [n ? "red" : "", String(n)];
         }
         if (k === "outras") return R("", ft(...Object.keys(e.fotos).filter((x) => /^x\d+$/.test(x))) || "sem foto");
@@ -8096,11 +8098,11 @@ label.sdcam { display: inline-block; }
         for (const k of ["c4", "c12"]) (e.chk[k] || []).forEach((v) => ((ct++), (co += f(v))));
         for (const k of ["c6", "c7"]) (e.chk[k] || []).forEach((r) => ((ct++), (co += f(r[0]) || f(r[2]))));
         P.schk = [ct && co === ct ? "ok" : co ? "warn" : "", ct ? `${co}/${ct}` : ""];
-        const hasP = S.sdB && S.sdB.info.slots.some((x) => x.k === "press"),
+        const hasP = S.sdB && sdSlotsTodos(S.sdB.info).some((x) => x.k === "press"),
           nP = (e.fotos.press || []).length;
         P.spress = hasP ? [nP ? "ok" : "warn", nP ? `${nP} foto(s)` : "sem foto"] : ["", ""];
         P.sac = ["", (e.ev.ac || []).length ? String(e.ev.ac.length) : ""];
-        const nn = (e.ev.nc || []).length + (e.ev.inter || []).length;
+        const nn = sdTotalNc(e);
         P.snc = [nn ? "red" : "", nn ? String(nn) : ""];
         return P;
       }
@@ -8127,7 +8129,7 @@ label.sdcam { display: inline-block; }
           .forEach(([, k, t]) => {
             const ks = k === "outras" ? S.sdB.info.slots.filter((x) => /^x\d+$/.test(x.k)).map((x) => x.k) : SL[k] || [];
             ks.forEach((sk) => {
-              const sl = S.sdB.info.slots.find((x) => x.k === sk);
+              const sl = sdSlotsTodos(S.sdB.info).find((x) => x.k === sk);
               if (sl) lista.push([sk, SD_FOTO[sk] ? t + " – " + SD_FOTO[sk] : sl.tit || t]);
             });
           });

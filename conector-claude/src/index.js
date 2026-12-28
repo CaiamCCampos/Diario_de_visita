@@ -9,20 +9,19 @@
      ACESSO_TOKEN  texto aleatório; o endereço do conector fica .../mcp/<ACESSO_TOKEN>
    ========================================================================== */
 
-const VERSAO = "1.2.0";
+// regras de cálculo do sistema: as mesmas do diário e do inventário
+import REGRAS from "../../regras.js";
+
+const VERSAO = "1.3.0";
 const PROTOCOLO = "2025-06-18";
-const SEM_REDE = ["OFFLINE", "FALHA"];
-const OK = ["ONLINE", "OPERANDO"];
+const { SEM_REDE, ehVazio, semRede, ativos, ehQuadro } = REGRAS;
 
 /* ---------------- texto ---------------- */
-const semAc = (s) => String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "");
+const semAc = REGRAS.semAcento;
 const norm = (s) => semAc(s).toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
-const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : 0);
 const hojeISO = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10); // horário de Brasília
-const dias = (iso) => (iso ? Math.max(0, Math.round((new Date(hojeISO()) - new Date(String(iso).slice(0, 10))) / 864e5)) : null);
-const ehQuadro = (it) => /QUADRO|SWITCH/.test(norm(it && it.tipo));
-const CAUSAS = { diag: "A diagnosticar", fibra: "Fibra rompida", cabo: "Cabo de rede rompido", switch: "Switch / PoE com defeito", radio: "Rádio / antena", conector: "Conector / patch cord", alim: "Falta de alimentação", fonte: "Fonte queimada", nobreak: "Nobreak / estabilizador", disjuntor: "Disjuntor desarmado", defeito: "Dispositivo com defeito (troca)", lente: "Lente / visão comprometida", ip: "IP em conflito / rede", senha: "Senha / usuário", firmware: "Firmware", canal: "Canal mal configurado no NVR", hd: "HD cheio ou com defeito", nvr: "NVR / DVR travado ou com defeito", obra: "Obra no local", desligado: "Desligado pelo cliente", vandal: "Vandalismo", removido: "Dispositivo removido", outro: "Outro" };
-const nomeCausa = (c) => CAUSAS[c || "diag"] || c;
+const dias = (iso) => (iso ? REGRAS.idade(iso, hojeISO()) : null);
+const nomeCausa = (c) => REGRAS.causaDe(c).n;
 
 /* ---------------- Firestore (REST) ---------------- */
 let tokenCache = { valor: "", expira: 0 };
@@ -137,15 +136,12 @@ async function inventario(fs, cli) {
   return docs.map((d) => ({ sistema: d.sistema, atualizadoEm: d.atualizadoEm || "", itens: d.itens || [] }));
 }
 
-function contaStatus(itens) {
-  const st = {};
-  itens.forEach((i) => (st[i.status || "SEM STATUS"] = (st[i.status || "SEM STATUS"] || 0) + 1));
-  // VAZIO (canal/posição sem equipamento) não é dispositivo: fica fora do total
-  const total = itens.length - (st.VAZIO || 0);
-  const ok = (st.ONLINE || 0) + (st.OPERANDO || 0),
-    base = total - (st["SEM STATUS"] || 0);
-  return { total, vazios: st.VAZIO || 0, porStatus: st, online: ok, falha: st.FALHA || 0, offline: st.OFFLINE || 0, disponibilidade_pct: pct(ok, base), base_disponibilidade: base };
+// contagem do sistema, com os nomes que o Claude recebe
+function contaStatus(itens, k = REGRAS.contaStatus(itens)) {
+  const { "-": sem, ...st } = k.status;
+  return { total: k.total, vazios: k.vazios, porStatus: { ...st, ...(sem ? { "SEM STATUS": sem } : {}) }, online: k.online, falha: k.falha, offline: k.offline, disponibilidade_pct: k.disp, base_disponibilidade: k.base };
 }
+const invDe = (docs) => Object.fromEntries(docs.map((d) => [d.sistema, { itens: d.itens }])); // formato que as regras usam
 
 const filtraSis = (docs, sistema) => (sistema ? docs.filter((d) => norm(d.sistema) === norm(sistema) || norm(d.sistema).startsWith(norm(sistema))) : docs);
 
@@ -153,8 +149,8 @@ async function pendAbertas(fs, cli) {
   const f = { clienteId: cli.id, aberta: true };
   // desconsideradas e as de dispositivo marcado VAZIO no inventário não contam como abertas
   const [L, docs] = await Promise.all([fs.lista("pendencias", f), inventario(fs, cli)]);
-  const vazio = new Set(docs.flatMap((d) => d.itens).filter((i) => i.status === "VAZIO").map((i) => i.id));
-  return L.filter((p) => !p.desconsiderada && !(p.dispId && vazio.has(p.dispId))).sort((a, b) => String(a.criada || "").localeCompare(String(b.criada || "")));
+  const vazios = REGRAS.idsVazios(invDe(docs));
+  return L.filter((p) => REGRAS.pendAberta(p, vazios)).sort((a, b) => String(a.criada || "").localeCompare(String(b.criada || "")));
 }
 
 /* ---------------- ferramentas ---------------- */
@@ -168,12 +164,8 @@ const FERRAMENTAS = [
       return L.map((c) => {
         const r = c.meta && c.meta.resumo;
         if (!r) return { cliente: c.nome, mp: c.mp, inventario: "sem inventário" };
-        const st = r.status || {};
-        // resumo novo (com "vazios") já tira os VAZIO do total; o antigo ainda os contava
-        const total = "vazios" in r ? r.total || 0 : (r.total || 0) - (st.VAZIO || 0);
-        const ok = (st.ONLINE || 0) + (st.OPERANDO || 0),
-          base = total - (st["-"] || 0);
-        return { cliente: c.nome, mp: c.mp, dispositivos: total, sistemas: r.sistemas, online: ok, falha: st.FALHA || 0, offline: st.OFFLINE || 0, disponibilidade_pct: pct(ok, base), senhas_a_confirmar: r.senhasPend, atualizado_em: c.meta.atualizadoEm || "" };
+        const k = REGRAS.contaDoResumo(r);
+        return { cliente: c.nome, mp: c.mp, dispositivos: k.total, sistemas: r.sistemas, online: k.online, falha: k.falha, offline: k.offline, disponibilidade_pct: k.disp, senhas_a_confirmar: r.senhasPend, atualizado_em: c.meta.atualizadoEm || "" };
       });
     },
   },
@@ -194,7 +186,7 @@ const FERRAMENTAS = [
         pendencias_abertas: pend.length,
         pendencias_abertas_ha_mais_de_30_dias: pend.filter((p) => dias(p.criada) > 30).length,
         atualizado_em: docs.map((d) => d.atualizadoEm).sort().pop(),
-        observacao: "VAZIO não conta como dispositivo. Disponibilidade = (ONLINE + OPERANDO) ÷ dispositivos com status.",
+        observacao: "VAZIO não conta como dispositivo. Disponibilidade = (ONLINE + OPERANDO) ÷ (ONLINE + OPERANDO + FALHA + OFFLINE).",
       };
     },
   },
@@ -211,7 +203,7 @@ const FERRAMENTAS = [
       const st = norm(a.status || "OFFLINE").replace(/ /g, "_");
       const quer = st === "SEM_REDE" ? SEM_REDE : st === "SEM_STATUS" ? [""] : [st];
       const docs = filtraSis(await inventario(fs, cli), a.sistema);
-      const L = docs.flatMap((d) => d.itens.filter((i) => quer.includes(i.status || "")).map((i) => ({ id: i.id, tag: i.tag, ip: i.ip, pavimento: i.pav, sistema: d.sistema, tipo: i.tipo, status: i.status, nvr: i.nvr, canal: i.canal, quadro: i.quadro || "não informado", observacao: i.obs || undefined })));
+      const L = docs.flatMap((d) => d.itens.filter((i) => quer.includes(REGRAS.normStatus(i.status))).map((i) => ({ id: i.id, tag: i.tag, ip: i.ip, pavimento: i.pav, sistema: d.sistema, tipo: i.tipo, status: i.status, nvr: i.nvr, canal: i.canal, quadro: i.quadro || "não informado", observacao: i.obs || undefined })));
       const lim = Math.min(Math.max(+a.limite || 100, 1), 500);
       const porQuadro = {};
       L.forEach((x) => (porQuadro[x.quadro] = (porQuadro[x.quadro] || 0) + 1));
@@ -239,11 +231,12 @@ const FERRAMENTAS = [
     inputSchema: { type: "object", properties: { cliente: { type: "string" } }, required: ["cliente"] },
     async run(fs, a) {
       const cli = await achaCliente(fs, a.cliente);
-      const docs = await inventario(fs, cli);
-      const todos = docs.flatMap((d) => d.itens.map((i) => ({ ...i, sistema: d.sistema })));
+      const docs = await inventario(fs, cli),
+        inv = invDe(docs);
+      const todos = ativos(docs.flatMap((d) => d.itens.map((i) => ({ ...i, sistema: d.sistema })))); // sem os VAZIO
       const Q = todos.filter(ehQuadro).map((q) => {
-        const lig = todos.filter((i) => i.quadro && norm(i.quadro) === norm(q.tag) && i.id !== q.id);
-        return { quadro: q.tag, id: q.id, tipo: q.tipo, status: q.status || "sem status", observacao: q.obs || "", recebe_rede_de: q.quadro || "", dispositivos_ligados: lig.length, sem_rede: lig.filter((i) => SEM_REDE.includes(i.status)).map((i) => i.tag || i.id) };
+        const lig = REGRAS.ligadosAo(inv, q).map((x) => x.it);
+        return { quadro: q.tag, id: q.id, tipo: q.tipo, status: q.status || "sem status", observacao: q.obs || "", recebe_rede_de: q.quadro || "", dispositivos_ligados: lig.length, sem_rede: lig.filter(semRede).map((i) => i.tag || i.id) };
       });
       const semQuadro = todos.filter((i) => !ehQuadro(i) && !i.quadro);
       return { cliente: cli.nome, quadros: Q, sem_rede: Q.filter((q) => SEM_REDE.includes(q.status)).map((q) => q.quadro), dispositivos_sem_quadro_informado: semQuadro.length, offline_sem_quadro_informado: semQuadro.filter((i) => i.status === "OFFLINE").length };
@@ -259,13 +252,14 @@ const FERRAMENTAS = [
       const P = ((meta && meta.problemas) || []).filter((x) => !x.excluido && (a.incluir_resolvidos || x.status !== "resolvido"));
       const pend = await pendAbertas(fs, cli);
       const docs = await inventario(fs, cli);
-      const todos = docs.flatMap((d) => d.itens);
+      const inv = invDe(docs);
+      const todos = ativos(docs.flatMap((d) => d.itens));
       return {
         cliente: cli.nome,
         problemas: P.map((x) => {
           const ps = pend.filter((p) => p.problemaId === x.id);
           const loc = todos.find((i) => i.id === x.localId);
-          const lig = loc && ehQuadro(loc) ? todos.filter((i) => i.quadro && norm(i.quadro) === norm(loc.tag) && ["OFFLINE", "FALHA"].includes(i.status)).length : 0;
+          const lig = loc && ehQuadro(loc) ? REGRAS.ligadosAo(inv, loc).filter((x) => semRede(x.it)).length : 0;
           return { problema: x.nome, causa: nomeCausa(x.causa), situacao: x.status, onde: x.localTag || "", aberto_em: x.criadoEm, dias: dias(x.criadoEm), resolvido_em: x.resolvidoEm || undefined, pendencias_abertas: ps.length, dispositivos: ps.map((p) => p.dispTag || p.titulo), dispositivos_sem_rede_no_quadro: lig || undefined, observacao: x.obs || undefined };
         }),
         pendencias_abertas_por_causa: pend.reduce((o, p) => ((o[nomeCausa(p.causa)] = (o[nomeCausa(p.causa)] || 0) + 1), o), {}),
@@ -279,42 +273,21 @@ const FERRAMENTAS = [
     async run(fs, a) {
       const cli = await achaCliente(fs, a.cliente);
       const docs = filtraSis(await inventario(fs, cli), a.sistema);
-      const todos = docs.flatMap((d) => d.itens.map((i) => ({ ...i, sistema: d.sistema })));
-      const nvrKey = (x) => {
-        const m = norm(x).match(/^(?:NVR|DVR)? ?0*(\d+)$/);
-        return m ? "N" + m[1] : norm(x);
+      const inv = invDe(docs);
+      const L = REGRAS.todosItens(inv)
+        .filter((x) => !ehVazio(x.it))
+        .map(({ sis, it }) => [sis, it, REGRAS.capacidade(inv, sis, it)])
+        .filter(([, , c]) => c);
+      const nome = ([, it]) => it.tag || it.id;
+      const t = REGRAS.totalNvr(inv);
+      return {
+        cliente: cli.nome,
+        equipamentos: L.map(([sis, it, c]) => ({ equipamento: it.tag || it.id, id: it.id, sistema: sis, tipo: it.tipo, capacidade: c.cap || "não informada", unidade: c.unid, em_uso: c.uso === null ? "não informado" : c.uso, uso_contado_pelo_sistema: c.auto, em_uso_sem_cadastro: c.extra || undefined, posicoes_vazias: (c.au && c.au.vazios) || undefined, livres: c.livres, ocupacao_pct: c.pct })),
+        capacidade_maxima_atingida: L.filter(([, , c]) => c.nivel === "maximo").map(nome),
+        acima_da_capacidade: L.filter(([, , c]) => c.nivel === "acima").map(nome),
+        acima_de_90_pct: L.filter(([, , c]) => ["cheio", "maximo", "acima"].includes(c.nivel)).map(nome),
+        canais_de_nvr: t ? { capacidade: t.cap, em_uso: t.uso, livres: t.livres } : undefined,
       };
-      const ehNvr = (i) => /\b(NVR|DVR)\b/.test(norm(i.tipo)) || /^(NVR|DVR)\b/.test(norm(i.tag));
-      const ehCentral = (i) => /CENTRAL|PAINEL|REPETIDORA/.test(norm(i.tipo));
-      const uso = (i) => {
-        // "em uso" digitado no inventário vale mais que a contagem
-        if (i.emUso !== undefined && i.emUso !== null && i.emUso !== "") return { n: +i.emUso || 0, auto: false };
-        const L = todos.filter((x) => x.sistema === i.sistema && x.id !== i.id && x.status !== "VAZIO");
-        if (ehNvr(i)) {
-          const n = L.filter((x) => x.nvr && !ehNvr(x) && nvrKey(x.nvr) === nvrKey(i.tag)).length;
-          return n ? { n, auto: true } : null;
-        }
-        if (ehQuadro(i)) {
-          const n = todos.filter((x) => x.quadro && norm(x.quadro) === norm(i.tag) && x.id !== i.id && x.status !== "VAZIO").length;
-          return n ? { n, auto: true } : null;
-        }
-        if (norm(i.sistema) === "SDAI" && ehCentral(i) && !/REPETIDORA/.test(norm(i.tipo)) && !L.some((x) => ehCentral(x) && !/REPETIDORA/.test(norm(x.tipo)))) {
-          const n = L.filter((x) => !ehCentral(x)).length;
-          return n ? { n, auto: true } : null;
-        }
-        return null;
-      };
-      const L = todos
-        .map((i) => {
-          const cap = +i.capacidade || 0,
-            u = uso(i);
-          if (!cap && !u) return null;
-          const unid = i.capUnid || (ehNvr(i) ? "canais" : ehQuadro(i) ? "portas" : ehCentral(i) ? (norm(i.sistema) === "SDAI" ? "enderecos" : "zonas") : "");
-          return { equipamento: i.tag || i.id, id: i.id, sistema: i.sistema, tipo: i.tipo, capacidade: cap || "não informada", unidade: unid, em_uso: u ? u.n : "não informado", uso_contado_pelo_sistema: !!(u && u.auto), livres: cap && u ? cap - u.n : null, ocupacao_pct: cap && u ? Math.round((u.n / cap) * 100) : null };
-        })
-        .filter(Boolean);
-      const nv = L.filter((x) => x.unidade === "canais" && typeof x.capacidade === "number" && x.livres !== null);
-      return { cliente: cli.nome, equipamentos: L, capacidade_maxima_atingida: L.filter((x) => x.livres === 0).map((x) => x.equipamento), acima_da_capacidade: L.filter((x) => x.livres < 0).map((x) => x.equipamento), acima_de_90_pct: L.filter((x) => x.ocupacao_pct >= 90).map((x) => x.equipamento), canais_de_nvr: nv.length ? { capacidade: nv.reduce((a, x) => a + x.capacidade, 0), em_uso: nv.reduce((a, x) => a + x.em_uso, 0), livres: nv.reduce((a, x) => a + x.livres, 0) } : undefined };
     },
   },
   {

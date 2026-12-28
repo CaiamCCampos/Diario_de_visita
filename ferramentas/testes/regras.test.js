@@ -1,0 +1,144 @@
+// Testes das regras de cálculo. Rodar: node --test ferramentas/testes/
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const R = require("../../regras.js");
+
+const cam = (id, canal, status = "ONLINE", nvr = "NVR 1", o = {}) => ({ id, tipo: "CÂMERA", tag: "CAM " + id, nvr, canal: String(canal), status, ...o });
+const cftv = (...itens) => ({ CFTV: { itens } });
+const nvr1 = (o = {}) => ({ id: "N1", tipo: "NVR", tag: "NVR 1", status: "ONLINE", capacidade: 32, ...o });
+const cap = (inv, id = "N1", sis = "CFTV") => R.capacidade(inv, sis, inv[sis].itens.find((i) => i.id === id));
+
+test("câmera VAZIO não ocupa canal do NVR", () => {
+  const inv = cftv(nvr1(), cam("a", 1), cam("b", 2, "OFFLINE"), cam("c", 3, "VAZIO"));
+  const c = cap(inv);
+  assert.equal(c.uso, 2);
+  assert.equal(c.livres, 30);
+  assert.equal(c.au.vazios, 1);
+  assert.equal(c.manual, false);
+});
+test("número antigo da planilha não congela: canais todos cadastrados → vale a contagem", () => {
+  const inv = cftv(nvr1({ capacidade: 4, emUso: 4 }), cam("a", 1), cam("b", 2), cam("c", 3), cam("d", 4, "VAZIO"));
+  assert.equal(cap(inv).uso, 3);
+});
+test("digitado maior que a contagem completa o cadastro; ao virar VAZIO o total cai junto", () => {
+  const inv = cftv(nvr1({ emUso: 10 }), cam("a", 1), cam("b", 2), cam("c", 3));
+  inv.CFTV.itens[0] = R.ajustaEmUso(inv, "CFTV", inv.CFTV.itens[0]);
+  assert.deepEqual([inv.CFTV.itens[0].emUso, inv.CFTV.itens[0].emUsoVaz], [10, 0]);
+  assert.deepEqual([cap(inv).uso, cap(inv).extra], [10, 7]);
+  inv.CFTV.itens[1].status = "VAZIO";
+  assert.equal(cap(inv).uso, 9);
+  inv.CFTV.itens[1].status = "ONLINE"; // voltou
+  assert.equal(cap(inv).uso, 10);
+  inv.CFTV.itens.push(cam("d", 4)); // uma das que faltavam foi cadastrada: o total não muda
+  assert.equal(cap(inv).uso, 10);
+});
+test("digitado menor ou igual à contagem não é guardado", () => {
+  const inv = cftv(nvr1({ emUso: 1 }), cam("a", 1), cam("b", 2));
+  const n = R.ajustaEmUso(inv, "CFTV", inv.CFTV.itens[0]);
+  assert.equal("emUso" in n, false);
+});
+test("quadro com o campo NVR preenchido não ocupa canal (caso Ecolab, NVR 02)", () => {
+  const inv = cftv(nvr1(), cam("a", 1), { id: "q", tipo: "QUADRO DE DISTRIBUIÇÃO", tag: "QD 3", nvr: "NVR 1", canal: "", status: "OFFLINE" });
+  assert.equal(cap(inv).uso, 1);
+});
+test("NVR só com canais VAZIO usa 0, não desconhecido (caso Ecolab, NVR 03)", () => {
+  const inv = cftv(nvr1(), cam("a", 1, "VAZIO"), cam("b", 2, "VAZIO"));
+  assert.equal(cap(inv).uso, 0);
+  assert.equal(cap(inv).livres, 32);
+});
+test("NVR espelho sem câmeras próprias mantém o número digitado (caso Eluma, NVR 4)", () => {
+  const inv = cftv(nvr1({ capacidade: 8, emUso: 4 }), cam("a", 5, "VAZIO"), cam("b", 6, "VAZIO"), cam("c", 7, "VAZIO"), cam("d", 8, "VAZIO"));
+  assert.equal(cap(inv).uso, 4);
+  assert.equal(cap(inv).livres, 4);
+});
+test("NVR 1, NVR 01, DVR-1 e 1 são o mesmo gravador; NVR 10 não", () => {
+  for (const x of ["NVR 1", "nvr 01", "DVR-1", "1", "NVR1"]) assert.equal(R.chaveNvr(x), "N1");
+  assert.notEqual(R.chaveNvr("NVR 10"), "N1");
+});
+test("ocupação: níveis pelo valor exato e nunca 100% antes de lotar", () => {
+  const mk = (c, u) => ({ X: { itens: [{ id: "x", tipo: "CONTROLADORA", tag: "C", capacidade: c, emUso: u }] } });
+  const n = (c, u) => R.capacidade(mk(c, u), "X", mk(c, u).X.itens[0]);
+  assert.deepEqual([n(1000, 999).pct, n(1000, 999).nivel], [99, "cheio"]);
+  assert.equal(n(200, 179).nivel, "alto"); // 89,5% não é 90%
+  assert.equal(n(16, 16).nivel, "maximo");
+  assert.equal(n(16, 17).nivel, "acima");
+  assert.equal(n(16, 17).livres, -1);
+});
+test("porta de quadro: dispositivos de qualquer sistema, sem os VAZIO", () => {
+  const q = { id: "q", tipo: "SWITCH POE", tag: "SW 01", capacidade: 8, status: "ONLINE" };
+  const inv = { CFTV: { itens: [q, { id: "a", tipo: "CÂMERA", quadro: "sw 01", status: "ONLINE" }, { id: "b", tipo: "CÂMERA", quadro: "SW 01", status: "VAZIO" }] }, SCA: { itens: [{ id: "c", tipo: "LEITORA", quadro: "SW 01 ", status: "OFFLINE" }] } };
+  assert.equal(R.capacidade(inv, "CFTV", q).uso, 2);
+  assert.deepEqual(R.ligadosAo(inv, q).map((x) => x.it.id), ["a", "c"]);
+});
+test("total dos NVRs ignora NVR sem capacidade e outros equipamentos em canais", () => {
+  const inv = cftv(nvr1(), cam("a", 1), { id: "N2", tipo: "NVR", tag: "NVR 2", emUso: 22, status: "ONLINE" }, { id: "m", tipo: "MATRIZ", tag: "M", capacidade: 100, capUnid: "canais", emUso: 50 });
+  assert.deepEqual(R.totalNvr(inv), { nvrs: 1, cap: 32, uso: 1, livres: 31, pct: 3 });
+});
+test("central do SDAI: conta os dispositivos por laço, sem VAZIO; com duas centrais não conta", () => {
+  const c = { id: "c", tipo: "CENTRAL", tag: "CENTRAL 1", capacidade: 250 };
+  const d = (id, laco, status = "OPERANDO") => ({ id, tipo: "DF", tag: id, laco, status });
+  const inv = { SDAI: { itens: [c, d("1", "1"), d("2", "1"), d("3", "2"), d("4", "2", "VAZIO")] } };
+  const k = R.capacidade(inv, "SDAI", c);
+  assert.equal(k.uso, 3);
+  assert.deepEqual(k.au.porLaco, { 1: 2, 2: 1 });
+  inv.SDAI.itens.push({ id: "c2", tipo: "CENTRAL", tag: "CENTRAL 2" });
+  assert.equal(R.capacidade(inv, "SDAI", c).uso, null);
+});
+
+test("status: VAZIO fora do total; disponibilidade só com quem tem status", () => {
+  const s = (st) => ({ status: st });
+  const k = R.contaStatus([s("ONLINE"), s("OPERANDO"), s("OFFLINE"), s("FALHA"), s("VAZIO"), s("vazio "), s(""), s("XPTO")]);
+  assert.deepEqual([k.total, k.vazios, k.online, k.offline, k.falha, k.semStatus, k.outros, k.base, k.disp], [6, 2, 2, 1, 1, 1, 1, 4, 50]);
+});
+test("disponibilidade nunca arredonda para 100%", () => {
+  assert.equal(R.pct1(1999, 2000), 99.9);
+  assert.equal(R.pct1(2000, 2000), 100);
+  assert.equal(R.pct1(0, 0), 0);
+});
+test("resumo gravado dá a mesma conta que a lista", () => {
+  const k = R.contaDoResumo({ status: { ONLINE: 45, OFFLINE: 26, VAZIO: 21, "-": 3 } });
+  assert.deepEqual([k.total, k.vazios, k.base], [74, 21, 71]);
+});
+test("trocar a situação acerta total e vazios do resumo", () => {
+  const r = { total: 3, vazios: 1, sistemas: { CFTV: 3 }, status: { ONLINE: 2, OFFLINE: 1, VAZIO: 1 } };
+  R.trocaNoResumo(r, "CFTV", "OFFLINE", "VAZIO");
+  assert.deepEqual(r, { total: 2, vazios: 2, sistemas: { CFTV: 2 }, status: { ONLINE: 2, VAZIO: 2 } });
+  R.trocaNoResumo(r, "CFTV", "VAZIO", "ONLINE");
+  assert.deepEqual(r, { total: 3, vazios: 1, sistemas: { CFTV: 3 }, status: { ONLINE: 3, VAZIO: 1 } });
+});
+
+test("pendência: desconsiderada e de dispositivo VAZIO não contam", () => {
+  const vz = R.idsVazios(cftv(cam("a", 1, "VAZIO"), cam("b", 2)));
+  assert.equal(R.pendAberta({ aberta: true, dispId: "a" }, vz), false);
+  assert.equal(R.pendAberta({ aberta: true, dispId: "b" }, vz), true);
+  assert.equal(R.pendAberta({ aberta: true }, vz), true);
+  assert.equal(R.pendAberta({ aberta: true, desconsiderada: true, dispId: "b" }, vz), false);
+  assert.equal(R.pendConcluida({ aberta: false, desconsiderada: true }), false);
+});
+test("dias pela data, sem depender da hora; média só das concluídas", () => {
+  assert.equal(R.idade("2026-12-27", "2026-12-28"), 1);
+  assert.equal(R.idade("2026-12-30", "2026-12-28"), 0);
+  assert.equal(R.diasEntre("2026-02-28", "2026-03-01"), 1);
+  assert.equal(R.diasEntre("", "2026-03-01"), "");
+  assert.equal(R.diasParaConcluir([{ aberta: false, criada: "2026-12-01", concluidaEm: "2026-12-04" }, { aberta: false, criada: "2026-12-01", concluidaEm: "2026-12-02" }, { aberta: true, criada: "2026-01-01" }, { aberta: false, desconsiderada: true, criada: "2026-01-01", concluidaEm: "2026-12-01" }]), 2);
+  assert.equal(R.diasParaConcluir([]), null);
+});
+test("TAG citada no texto só como palavra inteira", () => {
+  assert.equal(R.citaTag("Falha na CAM 10", "CAM 1"), false);
+  assert.equal(R.citaTag("Falha na cam 10, sem imagem", "CAM 10"), true);
+  assert.equal(R.citaTag("abc", "A"), false);
+});
+test("IP, TAG e pavimento", () => {
+  assert.equal(R.ipValido("192.168.10.256"), false);
+  assert.equal(R.ipValido("192.168.10.25"), true);
+  assert.equal(R.temTag({ tag: " - " }), false);
+  for (const [a, b] of [["18° PAVIMENTO", "18P"], ["1° SUBSOLO", "1SS"], ["2SS", "2SS"], ["terreo", "TÉRREO"], ["9 Andar", "09P"], ["7º", "07P"], ["-", ""]]) assert.deepEqual(R.normPav(a), [b, true]);
+  assert.equal(R.normPav("CASA DE MÁQUINAS")[1], false);
+  assert.deepEqual(["COBERTURA", "02P", "TÉRREO", "1SS", "10P", "2SS"].sort(R.cmpPav), ["2SS", "1SS", "TÉRREO", "02P", "10P", "COBERTURA"]);
+});
+test("gravação parcial: só o que mudou vai para o banco", () => {
+  const base = { id: "1", titulo: "a", causa: "diag", historico: [{ ts: 1, s: "x" }], velho: 1 };
+  const d = R.difDoc(base, { id: "1", titulo: "b", causa: "diag", historico: [{ s: "x", ts: 1 }, { ts: 2 }] }, ["historico"]);
+  assert.deepEqual(d, { campos: { titulo: "b", velho: undefined }, lista: { historico: [{ ts: 2 }] }, vazio: false });
+  assert.equal(R.difDoc(base, { ...base }, ["historico"]).vazio, true);
+});

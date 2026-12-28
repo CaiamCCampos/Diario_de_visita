@@ -1,0 +1,293 @@
+"""Testes das telas (inventário e diário) no modo local, sem Firebase e sem mexer em dado real.
+Uso: XLSX_JS=/caminho/xlsx.full.min.js python3 ferramentas/testes/telas.py   (precisa de playwright e do Chrome)"""
+import json, os, re, subprocess, sys, time, datetime
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+RAIZ = Path(__file__).resolve().parents[2]
+XLSX = os.environ.get("XLSX_JS", "/tmp/wk/node_modules/xlsx/dist/xlsx.full.min.js")
+SAIDA = Path(os.environ.get("SAIDA", "/tmp/telas")); SAIDA.mkdir(exist_ok=True)
+PORTA = 8177
+HOJE = datetime.date.today()
+d = lambda n: (HOJE - datetime.timedelta(days=n)).isoformat()
+falhas = []
+def ok(nome, real, esperado=True):
+    bom = real == esperado
+    print(("  ok   " if bom else "  ERRO ") + nome + ("" if bom else f" → veio {real!r}, esperado {esperado!r}"))
+    if not bom: falhas.append(nome)
+
+cam = lambda n, canal, st="ONLINE", nvr="NVR 1", **o: {"id": f"CFTV-{n:04d}", "tipo": "CÂMERA", "tag": f"CAM {n:02d}", "ip": f"10.0.0.{n}", "pav": "TÉRREO", "nvr": nvr, "canal": str(canal), "status": st, "modelo": "", "fabricante": "", "obs": "", **o}
+ITENS = [
+    {"id": "CFTV-0001", "tipo": "NVR", "tag": "NVR 1", "ip": "10.0.0.201", "pav": "TÉRREO", "status": "ONLINE", "capacidade": 8, "emUso": 7},   # 7 veio da planilha antiga
+    {"id": "CFTV-0002", "tipo": "QUADRO DE DISTRIBUIÇÃO", "tag": "QD A", "ip": "", "pav": "TÉRREO", "status": "ONLINE", "capacidade": 8, "nvr": "NVR 1"},
+    {"id": "CFTV-0003", "tipo": "NVR", "tag": "NVR 2", "ip": "10.0.0.202", "pav": "TÉRREO", "status": "ONLINE", "capacidade": 16},
+    cam(11, 1, quadro="QD A"), cam(12, 2, quadro="QD A"), cam(13, 3, "OFFLINE", quadro="QD A"), cam(14, 4), cam(15, 5), cam(16, 6),
+    cam(17, 7, "VAZIO", quadro="QD A"), cam(18, 8, "VAZIO", ip="10.0.0.11"),
+    cam(21, 1, "VAZIO", "NVR 2"), cam(22, 2, "VAZIO", "NVR 2"),
+]
+pend = lambda id, disp, titulo, criada, **o: {"id": id, "clienteId": "c1", "equipeId": "eq1", "criadaPorId": "local", "criadaPorNome": "Modo local", "criada": criada, "titulo": titulo, "tipoId": "tcam", "sis": "CFTV", "eqId": "", "problema": "", "diag": "", "acoes": [], "solucao": "", "obs": "", "texto": "", "status": "", "aberta": True, "historico": [], "dispId": disp, "dispSis": "CFTV", "dispTag": titulo, **o}
+DADOS = {
+    "clientes": {c["id"]: c for c in [
+        {"id": "c1", "unidade": "Cliente Um", "equipeId": "eq1", "mp": "MP1", "eqs": [{"id": "g1", "tipo": "tcam", "perfil": 0, "nome": "Câmeras (99)", "local": "", "invTipo": "tcam"}], "ultimaVisita": ""},
+        {"id": "c2", "unidade": "Cliente Dois", "equipeId": "eq1", "eqs": []},
+        {"id": "c3", "unidade": "Arquivado", "equipeId": "eq1", "eqs": [], "arquivado": True}]},
+    "equipes": {"eq1": {"id": "eq1", "nome": "Equipe teste"}},
+    "config": {"dados": {"ini": "07:00", "fim": "17:00", "hora": "10:00", "inatividade": 30}},
+    "catalogo": {"dados": {"id": "dados", "sis": [{"sigla": "CFTV", "nome": "Circuito"}], "tipos": [
+        {"id": "tcam", "sis": "CFTV", "nome": "Câmeras", "extra": "", "perfis": [{"nome": "Padrão", "atv": ["Limpeza"]}]},
+        {"id": "tnvr", "sis": "CFTV", "nome": "NVR", "extra": "dias", "perfis": [{"nome": "Padrão", "atv": ["HD"]}]}]}},
+    "inventarioConfig": {"geral": {"id": "geral", "mapa": {"CFTV|CÂMERA": "tcam", "CFTV|NVR": "tnvr", "SCA|LEITORA": "outro"}, "selecao": {}}},
+    "inventario": {"c1__CFTV": {"id": "c1__CFTV", "clienteId": "c1", "equipeId": "eq1", "sistema": "CFTV", "itens": ITENS, "centrais": []}},
+    "inventarioAcessos": {"c1__CFTV": {"id": "c1__CFTV", "clienteId": "c1", "equipeId": "eq1", "sistema": "CFTV", "acessos": {i["id"]: {"login": "admin", "senha": "x"} for i in ITENS if i["id"] != "CFTV-0002"}, "centrais": {}}},
+    "inventarioMeta": {"c1": {"id": "c1", "clienteId": "c1", "equipeId": "eq1", "versao": 1, "decisoes": {}, "legenda": {"CFTV|SUMIDO": "tipo que não está mais na lista"}, "importAlertas": [], "perfilPadrao": {"tcam": 0},
+        "problemas": [{"id": "p1", "nome": "Fibra 01", "causa": "fibra", "status": "aberto", "localId": "CFTV-0002", "localTag": "QD A", "criadoEm": d(5), "criadoPor": "x"}, {"id": "p2", "nome": "Energia", "causa": "alim", "status": "aberto", "localId": "CFTV-0013", "localTag": "CAM 13", "criadoEm": d(5), "criadoPor": "x"}],
+        "resumo": {"total": 99, "sistemas": {"CFTV": 99}, "status": {"ONLINE": 99}, "alertas": 0, "senhasPend": 0}}},
+    "pendencias": {p["id"]: p for p in [
+        pend("a1", "CFTV-0013", "CAM 13", d(10), origem="inventário", causa="fibra", problemaId="p1", problemaNome="Fibra 01", dispStatus="OFFLINE", dispAplicado="CFTV-0013|OFFLINE"),
+        pend("a2", "CFTV-0017", "CAM 17", d(3)),                                  # escrita no diário, dispositivo VAZIO
+        pend("a3", "", "CAM 1", d(1), dispSis="", dispTag=""),                     # não pode casar com CAM 11, CAM 12…
+        pend("a4", "CFTV-0014", "CAM 14", d(40), aberta=False, concluidaEm=d(38)),
+        pend("a5", "CFTV-0018", "CAM 18", d(40), aberta=False, desconsiderada=True, desconsideradaEm=d(1), origem="inventário"),
+        {**pend("b1", "CFTV-0013", "Outro cliente", d(1)), "clienteId": "c2"},
+        {**pend("z1", "", "Do arquivado", d(50), dispSis="", dispTag=""), "clienteId": "c3"}]},
+}
+
+def abre(nav, pagina, pref):
+    ctx = nav.new_context(viewport={"width": 1300, "height": 900}, accept_downloads=True)
+    pg = ctx.new_page()
+    pg.erros = []
+    pg.on("pageerror", lambda e: pg.erros.append(str(e)))
+    pg.on("console", lambda m: m.type == "error" and "ERR_" not in m.text and "Failed to load" not in m.text and pg.erros.append(m.text))
+    pg.avisos = []
+    pg.on("dialog", lambda x: (pg.avisos.append(x.message), x.accept()))
+    def rota(r):
+        u = r.request.url
+        if u.startswith(f"http://localhost:{PORTA}"):
+            if u.split("?")[0].endswith("config.js"): return r.fulfill(body="window.FIREBASE_CONFIG={apiKey:'SUA'}", content_type="text/javascript")
+            if u.split("?")[0].endswith(".html"):
+                t = (RAIZ / u.split("?")[0].rsplit("/", 1)[1]).read_text(encoding="utf-8")
+                return r.fulfill(body=re.sub(r' integrity="[^"]+" crossorigin="anonymous"', "", t), content_type="text/html; charset=utf-8")
+            return r.continue_()
+        if "xlsx" in u and os.path.exists(XLSX): return r.fulfill(path=XLSX, content_type="text/javascript")
+        return r.abort()
+    ctx.route("**/*", rota)
+    pg.add_init_script("if(!sessionStorage.sem){sessionStorage.sem=1;localStorage.clear();const D=%s;Object.entries(D).forEach(([c,o])=>localStorage.setItem(%s+c,JSON.stringify(o)))}" % (json.dumps(DADOS), json.dumps(pref)))
+    pg.goto(f"http://localhost:{PORTA}/{pagina}")
+    pg.wait_for_timeout(700)
+    return pg
+bd = lambda pg, pref, col: json.loads(pg.evaluate(f"localStorage.getItem('{pref}{col}')||'{{}}'"))
+kpis = lambda pg: {k.query_selector(".r").inner_text().strip().lower(): k.query_selector(".n").inner_text().strip() for k in pg.query_selector_all(".kpi")}
+
+def inventario(nav):
+    P = "inv-local:"
+    pg = abre(nav, "inventario.html?local=1&c=c1", P)
+    inv = lambda: {i["id"]: i for i in bd(pg, P, "inventario")["c1__CFTV"]["itens"]}
+    meta = lambda: bd(pg, P, "inventarioMeta")["c1"]
+    pends = lambda: bd(pg, P, "pendencias")
+    print("Inventário: contagens")
+    k = kpis(pg)
+    ok("dispositivos sem os VAZIO", k["dispositivos"], "9")
+    ok("disponibilidade", k["disponibilidade"], "88,9%")
+    ok("senhas a confirmar sem VAZIO", k["senhas a confirmar"], "8")
+    ok("lista: 9 de 9 e vazios à parte", "9 de 9 dispositivos · 4 vazio(s)" in pg.inner_text(".aux"))
+    al = pg.evaluate("calcAlertas(S.inv,S.meta).map(a=>a.tipo+'|'+a.tag)")
+    ok("IP repetido só num canal VAZIO não vira alerta", [a for a in al if a.startswith("IP dup")], [])
+    pg.wait_for_timeout(2600)
+    r = meta()["resumo"]
+    ok("resumo gravado errado é recalculado ao abrir", [r["total"], r["vazios"], r["senhasPend"], r["sistemas"]], [9, 4, 8, {"CFTV": 9}])
+    ok("resumo mantém problemas e perfis", [len(meta()["problemas"]), meta()["perfilPadrao"]], [2, {"tcam": 0}])
+
+    print("Inventário: capacidade")
+    pg.click('[data-aba="capacidade"]')
+    lin = {t.query_selector("td:nth-child(2)").inner_text(): t for t in pg.query_selector_all(".tbl tbody tr")}
+    livres = lambda i: lin[i].query_selector("td:nth-child(7)").inner_text().strip()
+    ok("NVR 1: 6 em uso (planilha dizia 7; quadro e VAZIO fora)", [pg.evaluate("capInfo(S.inv,'CFTV',S.inv.CFTV.itens[0]).uso"), livres("CFTV-0001")], [6, "2"])
+    ok("NVR 2 só com VAZIO: 0 em uso, 16 livres", livres("CFTV-0003"), "16")
+    ok("quadro: 3 portas (o VAZIO não conta)", livres("CFTV-0002"), "5")
+    k = kpis(pg)
+    ok("canais de NVR em uso e livres", [k["canais de nvr em uso"].replace("\n", ""), k["canais livres"]], ["6 de 24", "18"])
+    pg.screenshot(path=str(SAIDA / "inv_capacidade.png"))
+    pg.fill('input[data-cap="CFTV|CFTV-0002"][data-k="emUso"]', "6"); pg.fill('input[data-cap="CFTV|CFTV-0001"][data-k="emUso"]', "3")
+    pg.click('[data-a="salvaCap"]'); pg.wait_for_timeout(300)
+    ok("em uso digitado: maior completa, menor é recusado", [inv()["CFTV-0002"].get("emUso"), inv()["CFTV-0002"].get("emUsoVaz"), "emUso" in inv()["CFTV-0001"]], [6, 1, False])
+    ok("avisa que ficou com a contagem", "contagem do sistema: NVR 1 (6)" in pg.inner_text("#toast"))
+    pg.fill('input[data-cap="CFTV|CFTV-0001"][data-k="capacidade"]', "-4"); pg.click('[data-a="salvaCap"]'); pg.wait_for_timeout(200)
+    ok("capacidade negativa é recusada", inv()["CFTV-0001"]["capacidade"], 8)
+    pg.evaluate("S.capEd={};render()")
+
+    print("Inventário: câmera vira VAZIO e volta")
+    def ficha(i): pg.evaluate(f"ACOES.vaiItem({{dataset:{{id:'{i}'}}}})"); pg.wait_for_timeout(100)
+    def status(i, s): ficha(i); pg.select_option("#e_status", s); pg.click('[data-a="salvaItem"]'); pg.wait_for_timeout(300)
+    status("CFTV-0011", "VAZIO")
+    ok("NVR cai para 5 e quadro digitado cai de 6 para 5", pg.evaluate("[capInfo(S.inv,'CFTV',S.inv.CFTV.itens[0]).uso,capInfo(S.inv,'CFTV',S.inv.CFTV.itens[1]).uso]"), [5, 5])
+    ok("resumo acompanha", [meta()["resumo"]["total"], meta()["resumo"]["vazios"]], [8, 5])
+    ficha("CFTV-0002"); pg.click('[data-a="salvaItem"]'); pg.wait_for_timeout(200)
+    ok("salvar a ficha sem mexer no número mantém o total", pg.evaluate("capInfo(S.inv,'CFTV',S.inv.CFTV.itens[1]).uso"), 5)
+    status("CFTV-0011", "ONLINE")
+    status("CFTV-0013", "VAZIO")
+    ok("pendência do VAZIO é desconsiderada, não concluída", [pends()["a1"]["aberta"], pends()["a1"].get("desconsiderada"), pends()["a1"].get("concluidaEm")], [False, True, None])
+    status("CFTV-0013", "OFFLINE")
+    ok("voltou a OFFLINE: a mesma pendência reabre", [pends()["a1"]["aberta"], pends()["a1"]["desconsiderada"], len([p for p in pends().values() if p.get("dispId") == "CFTV-0013" and p["clienteId"] == "c1"])], [True, False, 1])
+
+    print("Inventário: pendências e problemas")
+    pg.click('[data-aba="pendencias"]')
+    k = kpis(pg)
+    ok("em aberto = aba = lista (sem a do VAZIO)", [k["em aberto"], pg.inner_text('[data-aba="pendencias"] .chip'), len(pg.query_selector_all(".al.NOK"))], ["2", "2", 2])
+    ok("tempo médio", k["tempo médio para concluir"], "2 d")
+    ok("CAM 1 no texto não casa com CAM 11", pg.evaluate("pendDisp(S.pend.find(p=>p.id==='a3'))"), [])
+    pg.click('[data-a="pSelTodas"]'); ok("marcar todas = as da lista", pg.evaluate("Object.values(S.pSel).filter(Boolean).length"), 2)
+    pg.evaluate("S.pSel={};render()")
+    pg.click('[data-a="pendVazio"]'); pg.wait_for_timeout(300)
+    ok("pendência escrita no diário para VAZIO: guardada como desconsiderada", [pends()["a2"]["aberta"], pends()["a2"]["desconsiderada"]], [False, True])
+    status("CFTV-0017", "ONLINE")
+    ok("dispositivo deixou de ser VAZIO: a do diário volta", [pends()["a2"]["aberta"], pends()["a2"]["desconsiderada"], pends()["a2"]["dispStatus"]], [True, False, "ONLINE"])
+    pg.click('[data-aba="problemas"]')
+    ok("dispositivo em dois problemas conta uma vez", kpis(pg)["dispositivos afetados"], "2")  # QD A e CAM 13
+    pg.click('[data-a="probEdita"][data-id="p1"]'); pg.select_option("#np_status", "resolvido"); pg.click('[data-a="probSalva"]'); pg.wait_for_timeout(500)
+    p1 = [x for x in meta()["problemas"] if x["id"] == "p1"][0]
+    ok("resolver pelo formulário devolve os dispositivos", [p1["status"], inv()["CFTV-0013"]["status"], pends()["a1"]["dispStatus"], pends()["a1"]["aberta"]], ["resolvido", "ONLINE", "ONLINE", True])
+    pg.evaluate("ACOES.probStatus({dataset:{id:'p1',s:'aberto'}})"); pg.wait_for_timeout(200)
+    ok("reabrir limpa quem resolveu", [k_ in [x for x in meta()["problemas"] if x["id"] == "p1"][0] for k_ in ("resolvidoEm", "resolvidoPor")], [False, False])
+
+    print("Inventário: ligações, códigos, legenda, alertas")
+    ficha("CFTV-0001"); pg.fill("#e_tag", "NVR PORTARIA"); pg.click('[data-a="salvaItem"]'); pg.wait_for_timeout(300)
+    ok("TAG do NVR trocada: câmeras acompanham", [inv()["CFTV-0014"]["nvr"], pg.evaluate("capInfo(S.inv,'CFTV',S.inv.CFTV.itens[0]).uso")], ["NVR PORTARIA", 7])
+    ficha("CFTV-0002"); pg.fill("#e_tag", "QD B"); pg.click('[data-a="salvaItem"]'); pg.wait_for_timeout(300)
+    ok("TAG do quadro trocada: dispositivos acompanham", inv()["CFTV-0012"]["quadro"], "QD B")
+    ficha("CFTV-0022"); pg.click('[data-a="excluiItem"]'); pg.wait_for_timeout(300)
+    pg.click('[data-a="novoItem"]'); pg.fill("#n_tipo", "câmera"); pg.fill("#n_tag", "CAM NOVA"); pg.fill("#n_nvr", "NVR 9"); pg.fill("#n_canal", "1"); pg.click('[data-a="novoSalva"]'); pg.wait_for_timeout(300)
+    ok("código excluído não volta em outro dispositivo", "CFTV-0023" in inv() and "CFTV-0022" not in inv())
+    ok("câmera com NVR que não existe vira alerta", "NVR não cadastrado|NVR 9" in pg.evaluate("calcAlertas(S.inv,S.meta).map(a=>a.tipo+'|'+a.tag)"))
+    pg.click('[data-aba="legenda"]'); pg.fill('[data-leg="CFTV|CÂMERA"]', "Câmera IP"); pg.click('[data-a="salvaLeg"]'); pg.wait_for_timeout(200)
+    ok("legenda de tipo fora da tela continua", meta()["legenda"], {"CFTV|SUMIDO": "tipo que não está mais na lista", "CFTV|CÂMERA": "Câmera IP"})
+    pg.click('[data-aba="alertas"]')
+    b = pg.query_selector('[data-a="salvaAl"][data-chave="NVR não cadastrado|CFTV|N9"]'); i = b.get_attribute("data-i")
+    pg.select_option(f'.sitsel[data-i="{i}"]', "OK"); b.click(); pg.wait_for_timeout(200)
+    ok("alerta salvo pela chave certa", list(meta()["decisoes"]), ["NVR não cadastrado|CFTV|N9"])
+    pg.click('[data-aba="catalogo"]'); pg.wait_for_timeout(100); pg.click('[data-a="salvaCat"]'); pg.wait_for_timeout(200)
+    ok("salvar o catálogo não apaga ligação de outro sistema", bd(pg, P, "inventarioConfig")["geral"]["mapa"].get("SCA|LEITORA"), "outro")
+
+    print("Inventário: planilha exportada e importada de volta")
+    pg.click('[data-aba="CFTV"]')
+    with pg.expect_download() as dl: pg.click('[data-a="exporta"]')
+    arq = SAIDA / "exportada.xlsx"; dl.value.save_as(arq)
+    antes = pg.evaluate("JSON.stringify([resumo(S.inv,S.meta,S.aces),S.inv.CFTV.itens.map(i=>[i.id,(capInfo(S.inv,'CFTV',i)||{}).uso])])")
+    confere_planilha(arq, json.loads(antes))
+    pg.evaluate("ACOES.impCli({dataset:{id:'c1'}})"); pg.set_input_files("#impArq", str(arq)); pg.wait_for_timeout(900)
+    pg.check('input[name="impModo"][value="substituir"]'); pg.wait_for_timeout(200); pg.click('[data-a="impSalva"]'); pg.wait_for_timeout(1200)
+    m = meta()
+    ok("reimportar mantém problemas, perfis e legenda", [len(m["problemas"]), m["perfilPadrao"], m["legenda"].get("CFTV|CÂMERA"), m["versao"]], [2, {"tcam": 0}, "Câmera IP", 2])
+    depois = json.loads(pg.evaluate("JSON.stringify([resumo(S.inv,S.meta,S.aces),S.inv.CFTV.itens.map(i=>[i.id,(capInfo(S.inv,'CFTV',i)||{}).uso])])"))
+    a = json.loads(antes)
+    ok("exportar e importar não muda nenhuma conta", [depois[0]["total"], depois[0]["vazios"], depois[0]["senhasPend"], sorted(depois[1])], [a[0]["total"], a[0]["vazios"], a[0]["senhasPend"], sorted(a[1])])
+    ok("em uso não congela depois de importar", [i.get("emUso") for i in inv().values() if i["tipo"] == "NVR"], [None, None])
+    ok("sem erro de JavaScript", pg.erros, [])
+
+def confere_planilha(arq, antes):
+    import openpyxl
+    r = antes[0]
+    wb = openpyxl.load_workbook(arq)
+    v = lambda c: (c.value.get("result") if isinstance(c.value, dict) else c.value)
+    out = subprocess.run(["soffice", "--headless", "--convert-to", "xlsx:Calc MS Excel 2007 XML", "--outdir", str(SAIDA / "calc"), str(arq)], capture_output=True, text=True)
+    calc = openpyxl.load_workbook(SAIDA / "calc" / arq.name, data_only=True)
+    salvo = openpyxl.load_workbook(arq, data_only=True)
+    P, S = calc["Painel"], salvo["Painel"]
+    rot = {P.cell(12, c).value: (P.cell(13, c).value, S.cell(13, c).value) for c in range(1, 17, 2)}
+    ok("painel: dispositivos (fórmula = valor gravado = sistema)", rot["Dispositivos"], (r["total"], r["total"]))
+    dif = {k: x for k, x in rot.items() if str(x[0]) != str(x[1]) and not (isinstance(x[0], (int, float)) and isinstance(x[1], (int, float)) and abs(x[0] - x[1]) < 1e-9)}
+    ok("painel: todas as fórmulas batem com o valor gravado", dif, {})
+    erros = [(ws.title, c.coordinate, c.value) for ws in calc for l in ws.iter_rows() for c in l if isinstance(c.value, str) and c.value.startswith("#")]
+    ok("nenhuma célula com erro", erros, [])
+    difs = [(ws.title, c.coordinate, c.value, calc[ws.title][c.coordinate].value) for ws in salvo for l in ws.iter_rows() for c in l if isinstance(c.value, (int, float)) and not isinstance(c.value, bool) and isinstance(calc[ws.title][c.coordinate].value, (int, float)) and abs(c.value - calc[ws.title][c.coordinate].value) > 1e-9]
+    ok("todas as abas: fórmula recalculada = valor gravado", difs, [])
+    pav = calc["Pavimentos"]; tot = sum(pav.cell(i, pav.max_column).value or 0 for i in range(8, pav.max_row + 1))
+    ok("aba Pavimentos soma o total sem VAZIO", tot, r["total"])
+    cat = calc["Catálogo"]; ok("aba Catálogo soma o total sem VAZIO", sum(cat.cell(i, 7).value or 0 for i in range(4, cat.max_row + 1)), r["total"])
+
+def diario(nav):
+    P = "diario2:"
+    pg = abre(nav, "index.html", P)
+    pends = lambda: bd(pg, P, "pendencias")
+    print("Diário: Início e cliente")
+    t = pg.inner_text(".painel")
+    ok("pendência de cliente arquivado não aparece no Início", "Do arquivado" not in t and "Arquivado" not in t)
+    ok("minhas pendências", re.search(r"Minhas pendências \((\d+)\)", t).group(1), "4")
+    ok("aberta ontem = 1 dia", pg.evaluate("[idadeD('%s'),idadeTxt('%s')]" % (d(1), d(1))), [1, "aberta há 1 dia"])
+    pg.evaluate("openCli('c1','pendencias')"); pg.wait_for_timeout(500)
+    ok("a desconsiderada fica fora das abas", re.findall(r"(Pendências|Concluídas) \((\d+)\)", pg.inner_text(".tabs")), [("Pendências", "3"), ("Concluídas", "1")])
+    print("Diário: gravação sem voltar atrás o que mudou fora")
+    pg.evaluate("""(()=>{const k='diario2:pendencias',o=JSON.parse(localStorage[k]);o.a1.causa='cabo';o.a1.problemaNome='Mudou no inventário';o.a1.historico=[{ts:5,status:'Atualizada',por:'inventário'}];localStorage[k]=JSON.stringify(o)})()""")
+    i = pg.evaluate("S.pc.findIndex(p=>p.id==='a1')")
+    pg.evaluate(f"S.pc[{i}].diag='cabo solto';afterChange('pc.{i}.diag');flushAll()"); pg.wait_for_timeout(300)
+    a1 = pends()["a1"]
+    ok("grava só o diagnóstico e soma o histórico", [a1["diag"], a1["causa"], a1["problemaNome"], [h["ts"] for h in a1["historico"]][:1], len(a1["historico"])], ["cabo solto", "cabo", "Mudou no inventário", [5], 2])
+    pg.evaluate(f"A.pcClose({{dataset:{{i:{i}}}}})"); pg.wait_for_timeout(400)
+    a1 = pends()["a1"]; inv = lambda: {x["id"]: x for x in bd(pg, P, "inventario")["c1__CFTV"]["itens"]}
+    ok("concluir: pergunta e devolve para ONLINE no inventário", [a1["aberta"], a1["concluidaEm"], inv()["CFTV-0013"]["status"]], [False, HOJE.isoformat(), "ONLINE"])
+    m = bd(pg, P, "inventarioMeta")["c1"]["resumo"]["status"]
+    ok("resumo do inventário acompanha", m.get("ONLINE"), 100)
+    pg.evaluate("S.pc.push&&A.pcAdd()"); pg.wait_for_timeout(200)
+    ok("pendência nova é criada", len(pends()), 8)
+    print("Diário: visita")
+    pg.evaluate("newVisit('c1','preventiva')"); pg.wait_for_timeout(500)
+    ok("visita começa com as pendências em aberto", pg.evaluate("S.visit.pend.map(p=>p.id).sort()")[:2], ["a2", "a3"])
+    pg.evaluate("S.visit.sis.CFTV=true;render()"); pg.wait_for_timeout(200)
+    ok("grupo mostra a quantidade atual (não a antiga, 99)", "Câmeras (6)" in pg.inner_text(".painel"))
+    # com a visita aberta: a2 é desconsiderada (VAZIO) e a3 é concluída por outra pessoa
+    pg.evaluate("""(()=>{const k='diario2:pendencias',o=JSON.parse(localStorage[k]);Object.assign(o.a2,{aberta:false,desconsiderada:true});Object.assign(o.a3,{aberta:false,concluidaEm:'2026-12-01',concluidaPorNome:'Outro',historico:[{ts:1,status:'Concluída',por:'Outro'}]});localStorage[k]=JSON.stringify(o)})()""")
+    pg.evaluate("S.visit.ver.g1={sel:['CFTV-0011','CFTV-0017']};S.visit.ini='22:00';S.visit.fim='01:30'")
+    pg.on("download", lambda x: x.save_as(SAIDA / "visita.docx"))
+    pg.evaluate("encerrar()"); pg.wait_for_timeout(2500)
+    ps = pends(); v = list(bd(pg, P, "visitas").values())[0]
+    ok("não reabre a que outra pessoa concluiu", [ps["a3"]["aberta"], ps["a3"]["concluidaPorNome"]], [False, "Outro"])
+    ok("a desconsiderada não volta e as duas saem do relatório", [ps["a2"]["aberta"], [p["id"] for p in v["snap"]["pend"] if p["id"] in ("a2", "a3")]], [False, []])
+    f = v["snap"]["sistemas"][0]["feitos"][0]
+    ok("relatório: dispositivo VAZIO marcado antes não entra", [f["nome"], f["disp"]], ["Câmeras (1 de 6)", ["CAM 11"]])
+    import docx
+    dx = docx.Document(SAIDA / "visita.docx"); tx = " ".join(c.text for t_ in dx.tables for l in t_.rows for c in l.cells)
+    ok("Word: visita que passa da meia-noite", "Minutos): 03:30" in tx)
+    print("Diário: inventário e problema novo")
+    pg.evaluate("openCli('c1','equip')"); pg.wait_for_timeout(500)
+    ok("puxar do inventário não conta VAZIO", pg.evaluate("(()=>{const P=planoPuxa(S.cli);return [P.total,P.muda.map(m=>m[1].nome)]})()"), [8, ["Câmeras (6)"]])
+    pg.evaluate("criaProblema(S.cli,'Rack sem energia','alim')"); pg.wait_for_timeout(200)
+    ok("problema criado pelo diário não apaga os outros", [x["nome"] for x in bd(pg, P, "inventarioMeta")["c1"]["problemas"]], ["Fibra 01", "Energia", "Rack sem energia"])
+    for tela in ["clientes", "catalogo", "relatorios", "usuarios", "simulados", "config", "concluidas"]:
+        pg.evaluate(f"go('{tela}')"); pg.wait_for_timeout(250)
+        ok(f"tela {tela} abre", len(pg.inner_text(".painel")) > 20)
+    ok("sem erro de JavaScript", pg.erros, [])
+
+def simulado(nav):
+    P = "diario2:"
+    pg = abre(nav, "simulado.html?c=c1", P)
+    print("Simulado")
+    pg.evaluate("A.sdZero()"); pg.wait_for_timeout(2500)
+    ok("começa do zero com o documento padrão", pg.evaluate("!!(S.sd&&S.sdB&&S.sdB.info.padrao)"))
+    pg.evaluate("""(()=>{const e=S.sd;e.ev.nc.push(['10:00','TROUBLE','1','1','1','DF 1','Hall']);e.ev.nctx.push(['Sirenes','sem som','g1']);e.ev.intx.push(['Elevadores','não desceu','i1']);
+      e.med.alim.length=e.ant.alim.length=e.lab.alim.length=0;e.med.lacos.length=e.ant.lacos.length=e.lab.lacos.length=0;e.med.sirenes.length=e.ant.sirenes.length=e.lab.sirenes.length=0;
+      ['24,1','','-'].forEach((v,i)=>{e.lab.alim.push(['Fonte '+i,'','','']);e.ant.alim.push(['OK','24','1']);e.med.alim.push(v==='-'?['-','-','-']:['OK',v,''])});render()})()""")
+    pg.wait_for_timeout(200)
+    ok("não conformidades: menu e seção com a mesma conta", pg.evaluate("[sdProg().snc[1],sdResumo('nc')[1]]"), ["3", "3"])
+    ok("medições: traço não conta, vazio falta", pg.evaluate("[sdProg().smed[1],sdResumo('alim')[1].split(' ')[0]]"), ["1/2", "1/2"])
+    ok("menu Pressurização mostra a falta de foto", pg.evaluate("sdProg().spress[1]"), "sem foto")
+    for v in ["sini", "smed", "spont", "schk", "spress", "sac", "snc"]:
+        pg.evaluate(f"go('{v}')"); pg.wait_for_timeout(120)
+        ok(f"aba {v} abre", len(pg.inner_text("#app")) > 100)
+    baixou = []
+    pg.on("download", lambda x: (x.save_as(SAIDA / "simulado.docx"), baixou.append(1)))
+    pg.evaluate("sdWord(false)"); pg.wait_for_timeout(5000)
+    import docx
+    ok("gera o Word", bool(baixou) and len(docx.Document(SAIDA / "simulado.docx").tables) > 3)
+    ok("sem erro de JavaScript", pg.erros, [])
+
+srv = subprocess.Popen([sys.executable, "-m", "http.server", str(PORTA), "-d", str(RAIZ)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+time.sleep(0.8)
+try:
+    with sync_playwright() as pw:
+        nav = pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+        for parte in (inventario, diario, simulado):
+            if len(sys.argv) < 2 or sys.argv[1] == parte.__name__: parte(nav)
+        nav.close()
+finally:
+    srv.terminate()
+print(f"\n{len(falhas)} falha(s)" + (": " + "; ".join(falhas) if falhas else ""))
+sys.exit(1 if falhas else 0)
