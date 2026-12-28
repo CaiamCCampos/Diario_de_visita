@@ -17,7 +17,7 @@
     <!-- ExcelJS: monta a planilha exportada no modelo profissional (cores, painel, abas por sistema) -->
     <script src="vendor/exceljs-4.4.0.min.js"></script>
     <script src="config.js"></script>
-    <script src="regras.js?v=2026122801"></script>
+    <script src="regras.js?v=2026122802"></script>
     <style>
       :root {
         --r: #c81e2c;
@@ -1221,7 +1221,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       // coluna PORTA na aba de CFTV = canal do NVR
       const sinon = (sistema, h) => (sistema === "CFTV" && (h === "PORTA" || h === "PORTA DO NVR") ? "canal" : SINONIMOS[h]);
       // regras de cálculo e classificação (VAZIO, capacidade, quadros, pendências…): um lugar só, em regras.js, igual ao diário e ao conector
-      const { STATUS, SEM_REDE, ST_OK, CAUSAS, causaDe, ehVazio, ehOk, semRede, ativos, contaStatus, temTag, ipValido, citaTag, normPav, cmpPav, ehQuadro, ehNvr, ehCentral, todosItens, ligadosAo, quadroDoItem, sugereUnid, posicoes, ajustaEmUso, idsVazios, pendVale, pendAberta, pendConcluida, sisCat, sisInv } = REGRAS;
+      const { STATUS, SEM_REDE, ST_OK, CAUSAS, causaDe, ehVazio, ehOk, semRede, ativos, contaStatus, temTag, ipValido, citaTag, normPav, cmpPav, ehQuadro, ehNvr, ehCentral, todosItens, ligadosAo, quadroDoItem, sugereUnid, posicoes, ajustaEmUso, acompanhaUso, idsVazios, pendVale, pendAberta, pendConcluida, sisCat, sisInv } = REGRAS;
       const normSt = REGRAS.normStatus,
         capInfo = REGRAS.capacidade,
         nvrKey = REGRAS.chaveNvr,
@@ -1639,6 +1639,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         res.contagem = cont;
         // "em uso" da planilha só fica quando completa a contagem do sistema (senão o número congelaria)
         const inv = Object.fromEntries(Object.entries(out).map(([s, l]) => [s, { itens: l }]));
+        acompanhaUso(antigos, inv); // o que saiu da planilha sai também do total digitado
         for (const s of Object.keys(out)) out[s] = out[s].map((it) => (it.emUso === undefined || it.emUso === "" || it.emUsoVaz !== undefined ? it : ajustaEmUso(inv, s, it)));
         return out;
       }
@@ -3461,10 +3462,11 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             delete n.emUsoVaz;
             Object.assign(n, aj);
           }
-          Object.assign(S.inv, Object.fromEntries([...ligs].map((k) => [k, novoInv[k]])));
+          const mudaram = new Set([...ligs, ...acompanhaUso(S.inv, novoInv).map(([k]) => k)]); // trocou de NVR/quadro: o total digitado do antigo diminui
+          Object.assign(S.inv, Object.fromEntries([...mudaram].map((k) => [k, novoInv[k]])));
           S.inv[sis] = doc;
           let gravou = await salvaSistema(sis, mudouAc);
-          for (const k of ligs) if (gravou && k !== sis) gravou = await salvaSistema(k);
+          for (const k of mudaram) if (gravou && k !== sis) gravou = await salvaSistema(k);
           if (gravou) {
             if (mudouAc) audita("alterou senha", "inventarioAcessos", doc.id, `${cliNome(S.cliId)} · ${sis} · ${it.id}`);
             const cli = cliAtual();
@@ -3592,6 +3594,9 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           const doc = clone(S.inv[sis]);
           doc.ultId = ultimoNum(doc); // o código não volta a ser usado (pendências antigas citam o código)
           doc.itens = doc.itens.filter((i) => i.id !== it.id);
+          const novoInv = { ...Object.fromEntries(Object.entries(S.inv).map(([k, d]) => [k, clone(d)])), [sis]: doc };
+          const outros = [...new Set(acompanhaUso(S.inv, novoInv).map(([k]) => k))].filter((k) => k !== sis); // NVR/quadro onde ele estava
+          outros.forEach((k) => (S.inv[k] = novoInv[k]));
           S.inv[sis] = doc;
           S.aberto = "";
           let ac = false;
@@ -3601,6 +3606,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             ac = true;
           }
           if (await salvaSistema(sis, ac)) {
+            for (const k of outros) await salvaSistema(k);
             audita("excluiu dispositivo", "inventario", doc.id, `${cliNome(S.cliId)} · ${it.id} · ${it.tag}`);
             const dele = (S.pend || []).filter((p) => p.aberta && p.dispId === it.id);
             for (const p of dele) await desligaPend(p, it.id);

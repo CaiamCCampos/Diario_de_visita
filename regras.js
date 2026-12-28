@@ -237,7 +237,7 @@ const REGRAS = (() => {
     }
     if (!pos || !pos.length) return null;
     const lig = ativos(pos);
-    return { n: lig.length, lig, vazios: pos.length - lig.length, pos: pos.length, como, ...(porLaco ? { porLaco } : {}) };
+    return { n: lig.length, lig, vazios: pos.length - lig.length, pos: pos.length, ids: pos.map((x) => x.id), como, ...(porLaco ? { porLaco } : {}) };
   }
   const temNumero = (x) => x !== undefined && x !== null && x !== "" && !isNaN(+x) && +x >= 0;
   function capacidade(inv, sis, it) {
@@ -279,9 +279,30 @@ const REGRAS = (() => {
     if (au && (n.emUso <= au.n || (cap && au.pos >= cap))) {
       delete n.emUso;
       delete n.emUsoVaz;
-    } else if (au) n.emUsoVaz = au.vazios;
-    else delete n.emUsoVaz;
+    } else n.emUsoVaz = au ? au.vazios : 0;
     return n;
+  }
+  /* dispositivo excluído ou mudado para outro NVR/quadro: sai também do total digitado do equipamento onde estava
+     (senão ele passaria a contar como "em uso sem cadastro"). Altera os equipamentos em depois; devolve [[sistema, id], …] dos que mudaram */
+  function acompanhaUso(antes, depois) {
+    const mud = [];
+    for (const { sis, it } of todosItens(depois)) {
+      if (!temNumero(it.emUso)) continue;
+      const a = todosItens(antes).find((x) => x.sis === sis && x.it.id === it.id);
+      const pa = a && posicoes(antes, sis, a.it);
+      if (!pa) continue;
+      const pd = posicoes(depois, sis, it),
+        ficou = new Set(pd ? pd.ids : []);
+      const saiu = pa.lig.filter((x) => !ficou.has(x.id)).length;
+      if (!saiu) continue;
+      it.emUso = Math.max(0, capacidade(antes, sis, a.it).uso - saiu);
+      const n = ajustaEmUso(depois, sis, it);
+      delete it.emUso;
+      delete it.emUsoVaz;
+      Object.assign(it, n);
+      mud.push([sis, it.id]);
+    }
+    return mud;
   }
   // soma dos NVRs que têm capacidade e uso conhecidos
   function totalNvr(inv) {
@@ -342,7 +363,7 @@ const REGRAS = (() => {
     temTag, tagDe, ipValido, citaTag,
     ehQuadro, ehNvr, ehServidor, ehRepetidora, ehCentral, variasPendencias, chaveNvr,
     todosItens, posicoesDoQuadro, ligadosAo, quadroDoItem, ocupaCanal, canaisDoNvr,
-    sugereUnid, posicoes, capacidade, ajustaEmUso, totalNvr,
+    sugereUnid, posicoes, capacidade, ajustaEmUso, acompanhaUso, totalNvr,
     idsVazios, pendVale, pendAberta, pendConcluida, diasParaConcluir,
     CAUSAS, causaDe, SIS_CAT, sisCat, sisInv,
   };

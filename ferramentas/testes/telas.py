@@ -124,6 +124,10 @@ def inventario(nav):
     ficha("CFTV-0002"); pg.click('[data-a="salvaItem"]'); pg.wait_for_timeout(200)
     ok("salvar a ficha sem mexer no número mantém o total", pg.evaluate("capInfo(S.inv,'CFTV',S.inv.CFTV.itens[1]).uso"), 5)
     status("CFTV-0011", "ONLINE")
+    pg.evaluate("S.guarda=clone(S.inv.CFTV)"); usoQ = "capInfo(S.inv,'CFTV',S.inv.CFTV.itens.find(i=>i.id==='CFTV-0002')).uso"
+    uso0 = pg.evaluate(usoQ); ficha("CFTV-0012"); pg.click('[data-a="excluiItem"]'); pg.wait_for_timeout(300)
+    ok("câmera excluída sai do total digitado do quadro", pg.evaluate(usoQ), uso0 - 1)
+    pg.evaluate("(async()=>{S.inv.CFTV=S.guarda;await salvaSistema('CFTV')})()"); pg.wait_for_timeout(300)
     status("CFTV-0013", "VAZIO")
     ok("pendência do VAZIO é desconsiderada, não concluída", [pends()["a1"]["aberta"], pends()["a1"].get("desconsiderada"), pends()["a1"].get("concluidaEm")], [False, True, None])
     status("CFTV-0013", "OFFLINE")

@@ -37,6 +37,21 @@ test("digitado menor ou igual à contagem não é guardado", () => {
   const n = R.ajustaEmUso(inv, "CFTV", inv.CFTV.itens[0]);
   assert.equal("emUso" in n, false);
 });
+test("câmera excluída ou mudada de NVR sai do total digitado (caso Eluma, NVR 2)", () => {
+  const antes = cftv(nvr1({ emUso: 5, emUsoVaz: 0 }), cam("a", 1), cam("b", 2), cam("c", 3), { id: "N2", tipo: "NVR", tag: "NVR 2", capacidade: 16, status: "ONLINE" });
+  const sem = cftv(...JSON.parse(JSON.stringify(antes.CFTV.itens.filter((i) => i.id !== "a"))));
+  assert.equal(cap(sem).uso, 5); // sem a regra, a excluída viraria "em uso sem cadastro"
+  assert.deepEqual(R.acompanhaUso(antes, sem), [["CFTV", "N1"]]);
+  assert.equal(cap(sem).uso, 4);
+  const mud = JSON.parse(JSON.stringify(antes));
+  mud.CFTV.itens.find((i) => i.id === "b").nvr = "NVR 2";
+  R.acompanhaUso(antes, mud);
+  assert.deepEqual([cap(mud).uso, cap(mud, "N2").uso], [4, 1]);
+  const vz = JSON.parse(JSON.stringify(antes));
+  vz.CFTV.itens.find((i) => i.id === "b").status = "VAZIO";
+  assert.deepEqual(R.acompanhaUso(antes, vz), []); // VAZIO já é tratado na conta
+  assert.equal(cap(vz).uso, 4);
+});
 test("quadro com o campo NVR preenchido não ocupa canal (caso Ecolab, NVR 02)", () => {
   const inv = cftv(nvr1(), cam("a", 1), { id: "q", tipo: "QUADRO DE DISTRIBUIÇÃO", tag: "QD 3", nvr: "NVR 1", canal: "", status: "OFFLINE" });
   assert.equal(cap(inv).uso, 1);
