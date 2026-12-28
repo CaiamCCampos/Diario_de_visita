@@ -5,7 +5,7 @@
     <meta name="google" content="notranslate" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Diário de Visitas Técnicas</title>
-    <meta name="theme-color" content="#c81e2c" />
+    <meta name="theme-color" content="#22252a" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Diário" />
@@ -15,650 +15,8 @@
     <script src="vendor/docx-8.5.0.umd.js"></script>
     <script src="config.js"></script>
     <script src="regras.js?v=2026122802"></script>
-    <style>
-      :root {
-        --r: #c81e2c;
-        --rd: #8f0f19;
-        --l: #e6e0e0;
-        --d: #7a6d6d;
-        --ok: #1f8a3b;
-        --warn: #c47a00;
-      }
-      * {
-        box-sizing: border-box;
-      }
-      body {
-        margin: 0;
-        font:
-          15px/1.4 system-ui,
-          -apple-system,
-          "Segoe UI",
-          Roboto,
-          sans-serif;
-        color: #201616;
-        background: #fff;
-      }
-      .app {
-        max-width: 980px;
-        margin: 0 auto;
-        padding: 10px 10px 80px;
-      }
-      header {
-        border: 1px solid var(--l);
-        border-top: 4px solid var(--r);
-        border-radius: 10px;
-        padding: 10px 14px;
-        margin-bottom: 10px;
-      }
-      .hrow {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        flex-wrap: wrap;
-      }
-      .logo {
-        height: 30px;
-        max-width: 60vw;
-      }
-      .htop {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-      }
-      .htop .logo {
-        min-width: 0;
-        max-width: calc(100% - 90px);
-        object-fit: contain;
-        object-position: left center;
-      }
-      .hsair {
-        flex: 0 0 auto;
-        margin: 0;
-      }
-      .hr {
-        display: flex;
-        gap: 8px;
-        align-items: center;
-        flex-wrap: wrap;
-        margin-top: 8px;
-      }
-      .hr .chipuser {
-        border-radius: 14px;
-        white-space: normal;
-        min-width: 0;
-        overflow-wrap: anywhere;
-      }
-      .chip {
-        font-size: 11px;
-        border: 1px solid var(--l);
-        border-radius: 20px;
-        padding: 3px 9px;
-        color: var(--d);
-        white-space: nowrap;
-        display: inline-block;
-      }
-      .chip.ok {
-        color: var(--ok);
-        border-color: var(--ok);
-      }
-      .chip.warn {
-        color: var(--warn);
-        border-color: var(--warn);
-      }
-      .chip.red {
-        color: var(--r);
-        border-color: var(--r);
-      }
-      nav,
-      .tabs {
-        display: flex;
-        gap: 2px;
-        border-bottom: 1px solid var(--l);
-        margin-bottom: 12px;
-        overflow-x: auto;
-      }
-      nav button,
-      .tabs button {
-        background: none;
-        border: 0;
-        border-bottom: 2px solid transparent;
-        padding: 10px 14px;
-        cursor: pointer;
-        color: var(--d);
-        font: inherit;
-        font-weight: 600;
-        white-space: nowrap;
-      }
-      nav button.on,
-      .tabs button.on {
-        color: var(--r);
-        border-color: var(--r);
-      }
-      .card {
-        border: 1px solid var(--l);
-        border-radius: 10px;
-        padding: 14px;
-        margin-bottom: 12px;
-      }
-      .card h2 {
-        font-size: 13px;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        color: var(--r);
-        margin: 0 0 10px;
-      }
-      h3 {
-        margin: 0 0 6px;
-        font-size: 17px;
-      }
-      .g {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 0 10px;
-      }
-      label {
-        display: block;
-        font-size: 12px;
-        color: var(--d);
-        margin: 8px 0 3px;
-      }
-      input,
-      select,
-      textarea {
-        width: 100%;
-        padding: 10px;
-        border: 1px solid var(--l);
-        border-radius: 6px;
-        font: inherit;
-        background: #fbfbfb;
-      }
-      input:focus,
-      select:focus,
-      textarea:focus {
-        outline: 2px solid var(--r);
-        outline-offset: 1px;
-      }
-      textarea {
-        resize: vertical;
-      }
-      .g > *,
-      .row > * {
-        min-width: 0;
-      }
-      input[type="date"],
-      input[type="time"] {
-        display: block;
-        min-width: 0;
-        max-width: 100%;
-        -webkit-appearance: none;
-        appearance: none;
-        min-height: 43px;
-        line-height: 1.2;
-      }
-      input[type="date"]::-webkit-date-and-time-value,
-      input[type="time"]::-webkit-date-and-time-value {
-        text-align: left;
-        min-width: 0;
-      }
-      .top .nm {
-        min-width: 0;
-        overflow-wrap: anywhere;
-      }
-      .top {
-        flex-wrap: wrap;
-      }
-      .li .t {
-        flex-wrap: wrap;
-      }
-      .b {
-        background: var(--r);
-        color: #fff;
-        border: 0;
-        border-radius: 6px;
-        padding: 11px 15px;
-        font: inherit;
-        font-weight: 600;
-        cursor: pointer;
-        margin: 6px 6px 0 0;
-      }
-      .b:hover {
-        background: var(--rd);
-      }
-      .b.o {
-        background: #fff;
-        color: #201616;
-        border: 1px solid var(--l);
-      }
-      .b.o:hover {
-        background: #f6f2f2;
-      }
-      .b.s {
-        padding: 7px 10px;
-        font-size: 12.5px;
-      }
-      .row {
-        display: flex;
-        gap: 8px;
-        flex-wrap: wrap;
-        align-items: flex-end;
-      }
-      .row > * {
-        flex: 1;
-        min-width: 140px;
-      }
-      .eq {
-        border: 1px solid var(--l);
-        border-left: 3px solid var(--r);
-        border-radius: 8px;
-        padding: 10px 12px;
-        margin: 10px 0;
-      }
-      .k {
-        display: flex;
-        gap: 9px;
-        align-items: center;
-        margin: 6px 0;
-        color: #201616;
-        font-size: 14px;
-      }
-      .k input {
-        width: auto;
-        transform: scale(1.2);
-      }
-      small,
-      .sm {
-        color: var(--d);
-        font-size: 12.5px;
-      }
-      .li {
-        border: 1px solid var(--l);
-        border-radius: 8px;
-        padding: 11px 13px;
-        margin: 8px 0;
-        cursor: pointer;
-      }
-      .li:hover {
-        background: #faf6f6;
-      }
-      .li .t {
-        display: flex;
-        justify-content: space-between;
-        gap: 8px;
-        align-items: center;
-      }
-      .note {
-        background: #fff3b0;
-        border-radius: 6px;
-        padding: 8px 10px;
-        margin: 8px 0;
-        font-size: 13px;
-      }
-      .top {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 8px;
-      }
-      .center {
-        text-align: center;
-        padding: 40px 10px;
-        color: var(--d);
-      }
-      .login {
-        max-width: 380px;
-        margin: 40px auto;
-      }
-      .login img {
-        max-width: 100%;
-      }
-      .err {
-        color: var(--r);
-        font-size: 13px;
-        min-height: 18px;
-        margin-top: 8px;
-      }
-      details summary {
-        cursor: pointer;
-        color: var(--r);
-        font-size: 13px;
-        margin: 8px 0;
-      }
-      #toast {
-        position: fixed;
-        left: 50%;
-        bottom: 18px;
-        transform: translateX(-50%);
-        background: #201616;
-        color: #fff;
-        padding: 10px 16px;
-        border-radius: 8px;
-        font-size: 14px;
-        display: none;
-        z-index: 9;
-        max-width: 90vw;
-      }
-      details.eq > summary {
-        font-size: 15px;
-        margin: 0;
-      }
-      details.eq > summary.sp {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-      }
-      details.eq > summary.sp .chip {
-        margin-left: auto;
-        flex: 0 0 auto;
-      }
-      .rd {
-        color: var(--r);
-      }
-      .b.am,
-      .chip.am {
-        color: #8a5a00;
-        border-color: #c47a00;
-        background: #fff6e0;
-      }
-      fieldset.ro {
-        border: 0;
-        padding: 0;
-        margin: 0;
-        min-width: 0;
-      }
-      .ro .b,
-      .ro summary ~ .b {
-        display: none;
-      }
-      @media (max-width: 640px) {
-        .g {
-          grid-template-columns: 1fr;
-        }
-      }
-
-      /* ===== LAYOUT: cabeçalho escuro (logo branca), sistema centralizado e fundo no computador ===== */
-      header {
-        background: #18222e;
-        border: 0;
-        border-top: 4px solid var(--r);
-        border-radius: 12px;
-        color: #fff;
-      }
-      .htop .logo {
-        height: 60px;
-        max-width: calc(100% - 90px);
-      }
-      header .chip {
-        color: #d7dde5;
-        border-color: rgba(255, 255, 255, 0.35);
-        background: transparent;
-      }
-      header .chip.ok {
-        color: #6fd48b;
-        border-color: #6fd48b;
-      }
-      header .chip.warn {
-        color: #ffc15a;
-        border-color: #ffc15a;
-      }
-      header .b.o {
-        background: transparent;
-        color: #fff;
-        border-color: rgba(255, 255, 255, 0.5);
-      }
-      .login img {
-        display: block;
-        width: 100%;
-        max-width: 100%;
-        box-sizing: border-box;
-        background: #18222e;
-        border-radius: 10px;
-        padding: 14px 18px;
-        margin-bottom: 12px;
-      }
-      @media (min-width: 900px) {
-        body {
-          background: #0d2a4d url(fundo.jpg) center / cover fixed no-repeat;
-          min-height: 100vh;
-        }
-        .app {
-          margin: 28px auto;
-          max-width: 1000px;
-          padding: 18px 22px 40px;
-          border-radius: 16px;
-          background: #fff;
-          box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
-        }
-        .app:has(> .login) {
-          background: transparent;
-          box-shadow: none;
-        }
-        .login {
-          margin-top: 10vh;
-          background: #fff;
-          box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
-        }
-      }
-    /* ===== Foto no fundo do cabeçalho e do logo do login (fundo-topo.jpg) ===== */
-header{background:linear-gradient(rgba(10,25,45,.45),rgba(10,25,45,.45)),url(fundo.jpg) center 50%/cover no-repeat !important;border-top:4px solid var(--r)}
-.htop{padding-top:6px;padding-bottom:6px}
-.htop .logo{height:64px}
-@media (min-width:900px){
- body{background:#0d2a4d url(fundo.jpg) center/cover fixed no-repeat}
- 
- .htop .logo{height:84px}
- .login{margin-top:10vh}
- .login img{background:linear-gradient(rgba(10,25,45,.45),rgba(10,25,45,.45)),url(fundo.jpg) center 50%/cover no-repeat !important;border-radius:10px;padding:22px 30px;box-sizing:border-box}
-}
-.login img{background:linear-gradient(rgba(10,25,45,.45),rgba(10,25,45,.45)),url(fundo.jpg) center 50%/cover no-repeat !important}
-
-/* ===== Tela fixa SÓ NO COMPUTADOR (a partir de 900 px): a página não rola; o card principal tem altura fixa
-   e o conteúdo rola dentro dele. No celular a página rola normalmente, como antes. ===== */
-@media (min-width: 900px) {
-  html,
-  body {
-    height: 100%;
-    overflow: hidden;
-    overscroll-behavior: none;
-  }
-  .app {
-    height: calc(100dvh - 40px);
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    box-sizing: border-box;
-    margin: 20px auto;
-    padding-bottom: 18px;
-  }
-  .app > header,
-  .app > nav,
-  .app > .card {
-    flex: none;
-  }
-  .app > .card.login {
-    max-height: 100%;
-    overflow-y: auto;
-  }
-  .painel {
-    --p: 0.8;
-    flex: 0 1 auto;
-    min-height: 0;
-    height: calc(var(--p) * 100dvh);
-    overflow-y: auto;
-    overflow-x: hidden;
-    overscroll-behavior: contain;
-    border: 1px solid var(--l);
-    border-radius: 14px;
-    background: #fbf9f9;
-    padding: 10px;
-    margin-top: 8px;
-  }
-  /* altura de cada tela, em % da altura da tela do aparelho */
-  .painel[data-tela="home"] { --p: 0.62; }
-  .painel[data-tela="clientes"] { --p: 0.72; }
-  .painel[data-tela="cliente"] { --p: 0.85; }
-  .painel[data-tela="visita"] { --p: 0.88; }
-  .painel[data-tela="catalogo"] { --p: 0.78; }
-  .painel[data-tela="relatorios"] { --p: 0.85; }
-  .painel[data-tela="simulados"] { --p: 0.85; }
-  .painel[data-tela="concluidas"] { --p: 0.85; }
-  .painel[data-tela="usuarios"] { --p: 0.8; }
-  .painel[data-tela="config"] { --p: 0.55; }
-  /* cliente e visita: topo parado + card auxiliar que leva o conteúdo */
-  .painel[data-tela="cliente"],
-  .painel[data-tela="visita"] {
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-    padding: 10px 10px 0;
-  }
-  .painel[data-tela="cliente"] > .card,
-  .painel[data-tela="cliente"] > .tabs,
-  .painel[data-tela="visita"] > .card {
-    flex: none;
-  }
-  .painel[data-tela="cliente"] > .tabs { margin: 6px 0; }
-  .painel[data-tela="cliente"] > .card,
-  .painel[data-tela="visita"] > .card { padding: 8px 12px; }
-  .painel[data-tela="cliente"] > .card h3,
-  .painel[data-tela="visita"] > .card h3 { margin: 4px 0 0; font-size: 17px; }
-  .painel[data-tela="cliente"] > .card .b {
-    display: inline-block;
-    width: auto;
-    padding: 8px 12px;
-    margin: 6px 6px 0 0;
-    font-size: 14px;
-  }
-  .aux {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    margin: 0 -4px;
-    padding: 10px 6px 12px;
-    background: #fff;
-    border: 1px solid var(--l);
-    border-radius: 12px 12px 0 0;
-    box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.06);
-  }
-  .aux > .card { box-shadow: none; }
-  .aux { scrollbar-width: none; -ms-overflow-style: none; }
-  .aux::-webkit-scrollbar { display: none; width: 0; height: 0; }
-}
-
-/* ===== Computador: foto em alta qualidade (fundoh.png). Se o arquivo não existir, usa o fundo.jpg ===== */
-@media (min-width: 900px) {
-  body {
-    background:
-      url(fundoh.png) center / cover fixed no-repeat,
-      #0d2a4d url(fundo.jpg) center / cover fixed no-repeat;
-  }
-  header {
-    background:
-      linear-gradient(rgba(10, 25, 45, 0.45), rgba(10, 25, 45, 0.45)),
-      url(fundoh.png) center 50% / cover no-repeat,
-      url(fundo.jpg) center 50% / cover no-repeat !important;
-  }
-  .login img {
-    background:
-      linear-gradient(rgba(10, 25, 45, 0.45), rgba(10, 25, 45, 0.45)),
-      url(fundoh.png) center 50% / cover no-repeat,
-      url(fundo.jpg) center 50% / cover no-repeat !important;
-  }
-}
-
-/* Celular: foto no fundo e sistema numa caixa branca */
-@media (max-width: 899px) {
-  body { background: #0d2a4d url(fundo.jpg) center / cover fixed no-repeat; }
-  .app { width: calc(100% - 20px); margin: 10px auto; padding: 10px 10px 20px; background: #fff; border-radius: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.35); }
-  .app:has(> .login) { background: transparent; box-shadow: none; }
-}
-
-/* Fundos brancos e menu de navegação arredondado */
-nav, .tabs { background: #fff; border: 1px solid var(--l); border-radius: 14px; padding: 0 6px; }
-nav button, .tabs button { border-radius: 10px 10px 0 0; }
-.card { background: #fff; }
-label { background: #fff; }
-@media (max-width: 899px) {
-  label { display: block; padding: 2px 4px; border-radius: 6px; }
-}
-
-/* setas iguais em todos os menus (o flex do summary.sp escondia a seta nativa) */
-details.eq > summary { list-style: none; }
-details.eq > summary::-webkit-details-marker { display: none; }
-details.eq > summary::before { content: "\25B6"; display: inline-block; flex: 0 0 auto; font-size: 10px; line-height: 1; color: var(--r); margin-right: 8px; transition: transform .15s; }
-details.eq[open] > summary::before { transform: rotate(90deg); }
-details.eq > summary.sp::before { margin-right: 0; }
-details.eq > summary .sm.sub { display: block; margin: 3px 0 0 18px; }
-/* celular: o nome ocupa a linha inteira (em vermelho) e as etiquetas ficam embaixo */
-@media (max-width: 899px) {
-  .li > .t { flex-wrap: wrap; justify-content: flex-start; align-items: flex-start; row-gap: 6px; }
-  .li > .t > b { flex: 1 1 100%; min-width: 0; color: var(--r); line-height: 1.25; overflow-wrap: anywhere; }
-  .li > .t > span { display: flex; flex-wrap: wrap; gap: 6px; }
-  .li > .sm { margin-top: 6px; }
-  /* menu dentro do cartão: sem caixa extra */
-  .card > details.eq { border: 0; border-radius: 0; padding: 0; margin: 0; }
-  .card > details.eq > summary { padding: 2px 0; }
-}
-
-/* ===== NOVO LAYOUT: menu lateral fixo (computador) e hambúrguer (celular); cabeçalho em uma linha ===== */
-header.hnew{display:flex;align-items:center;gap:12px;flex-wrap:nowrap;padding:6px 14px;margin-bottom:8px}
-header.hnew .logo{height:46px;max-width:none;flex:0 0 auto;min-width:0}
-header.hnew .hdir{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:0;max-width:78%}
-header.hnew .hinfo{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;justify-content:flex-end}
-header.hnew .hsair{margin:0;flex:0 0 auto}
-.heq{display:inline-flex;align-items:center;gap:6px;margin:0;color:#fff;font-size:12px;background:transparent !important;padding:0}
-.heq select,#eqsel{background:rgba(255,255,255,.6) !important;color:#000 !important;border:1px solid rgba(255,255,255,.7)}
-.heq select{width:auto;min-width:120px;margin:0;padding:4px 6px;font-size:13px}
-.heq select option,#eqsel option{color:#000;background:#fff}
-.burger{display:none;background:transparent;border:1px solid rgba(255,255,255,.5);color:#fff;border-radius:8px;font-size:22px;line-height:1;padding:6px 12px;cursor:pointer;flex:0 0 auto}
-.mbk{display:none}
-.nuser{margin-top:auto;padding:10px 12px 6px;border-top:1px solid var(--l);display:flex;flex-direction:column;gap:2px;font-size:12px;color:#666;position:sticky;bottom:0;background:#fff;overflow-wrap:anywhere}
-.nuser .nnome{font-size:14px;color:#222}
-.atalhos{display:flex;gap:8px;flex-wrap:wrap}.atalhos .b{margin:0;width:auto;flex:1 1 200px}
-.shell{display:block}
-.card.cinl{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.cinl .top{flex:0 0 auto;gap:8px}
-.cinl h3{margin:0 !important;flex:1 1 180px;min-width:0}
-.cinl .cacts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex:0 1 auto}
-.cinl .cacts .b{width:auto;margin:0;padding:8px 12px;font-size:14px}
-.cinl .cacts .note,.cinl .cacts p{flex:1 1 100%;margin:0}
-details.hist .hl{padding:6px 0;border-top:1px solid var(--l)}
-details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
-@media (min-width:900px){
-  .app{max-width:1320px !important;width:calc(100% - 40px);padding:12px 16px 16px !important}
-  .shell{flex:1 1 auto;min-height:0;display:flex !important;gap:12px}
-  .shell > nav{flex:0 0 176px;flex-direction:column;overflow-y:auto;margin:0;padding:8px;border-radius:14px;align-self:stretch;gap:4px;background:#fff;border:1px solid var(--l)}
-  .shell > nav button{border:0;border-left:3px solid transparent;border-radius:8px;text-align:left;padding:11px 12px}
-  .shell > nav button.on{background:#fdf0f0;border-left-color:var(--r);color:var(--r)}
-  .shell > nav button:hover{background:#f6f6f6}
-  .main{flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column}
-  .main > .painel{flex:1 1 auto !important;height:auto !important;margin-top:0 !important}
-  header.hnew .logo{height:56px}
-}
-@media (max-width:899px){
-  .burger{display:inline-block}
-  header.hnew{flex-wrap:wrap;gap:8px}
-  header.hnew .logo{height:38px}
-  header.hnew .hdir{max-width:100%;flex:1 1 auto}
-  .shell > nav{position:fixed;left:0;top:0;bottom:0;width:78%;max-width:300px;z-index:60;flex-direction:column;margin:0;border-radius:0 14px 14px 0;padding:14px 8px;overflow-y:auto;transform:translateX(-105%);transition:transform .3s cubic-bezier(.22,.8,.3,1);will-change:transform;box-shadow:0 0 30px rgba(0,0,0,.4);background:#fff}
-  .shell > nav.open{transform:none}
-  .shell > nav button{border:0;border-left:3px solid transparent;text-align:left;padding:14px 12px;border-radius:8px}
-  .shell > nav button.on{background:#fdf0f0;border-left-color:var(--r);color:var(--r)}
-  .mbk{display:block;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:55;opacity:0;pointer-events:none;transition:opacity .3s ease}
-  .mbk.on{opacity:1;pointer-events:auto}
-  .shell > nav{position:fixed}
-}
-/* vistoria de segurança do SCA */
-.vsq { padding: 10px 0; border-bottom: 1px solid #eee; }
-.vsq:last-child { border-bottom: 0; }
-.vsgal { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-.vsft { width: 120px; text-align: center; }
-.vsft img { width: 120px; height: 90px; object-fit: cover; border-radius: 6px; background: #f2f2f2; display: block; margin-bottom: 4px; }
-.vsft .b { margin: 0; width: 100%; }
-</style>
+    <link rel="preload" href="vendor/archivo-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="estilo.css?v=2026122803" />
   </head>
   <body>
     <div id="app" class="app"></div>
@@ -1523,7 +881,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           b = document.createElement("div");
           b.id = "idlebar";
           b.style.cssText =
-            "position:fixed;left:10px;right:10px;top:10px;z-index:20;background:#fff6e0;border:1px solid #c47a00;color:#5a3c00;border-radius:10px;padding:12px;font-size:14px;text-align:center;box-shadow:0 4px 14px rgba(0,0,0,.2)";
+            "position:fixed;left:10px;right:10px;top:10px;z-index:90;background:#fdf0d5;border:1px solid #e3c486;color:#4d3204;border-radius:8px;padding:12px;font-size:14px;text-align:center;box-shadow:0 4px 14px rgba(0,0,0,.2)";
           document.body.appendChild(b);
         }
         b.textContent = txt;
@@ -1850,23 +1208,18 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
    7. TELAS
    ================================================================== */
       function vLogin() {
-        return `<div class="card login"><img src="logo-branca.png" alt="Controller BMS" onerror="this.style.display='none'">
-  <h3>Diário de Visitas Técnicas</h3><label>E-mail</label><input id="lemail" type="email" autocomplete="username">
+        return `<div class="entrada"><div class="entrada-foto"></div><div class="card login"><img class="marca" src="logo.png" alt="Controller BMS">
+  <label>E-mail</label><input id="lemail" type="email" autocomplete="username">
   <label>Senha</label><input id="lsenha" type="password" autocomplete="current-password">
   <button class="b" data-a="login" style="width:100%">Entrar</button><button class="b o s" data-a="resetpw">Esqueci a senha</button>
-  <div class="err" id="lerr">${esc(S.aviso || "")}</div></div>`;
+  <div class="err" id="lerr">${esc(S.aviso || "")}</div></div></div>`;
       }
+      const TITULO = { home: "Início", clientes: "Clientes", cliente: "Clientes", visita: "Visita", catalogo: "Catálogo", relatorios: "Relatórios", simulados: "Simulados", usuarios: "Usuários", config: "Configurações", auditoria: "Auditoria", concluidas: "Pendências concluídas" };
       function vHeaderNovo() {
         const eqs = S.me.papel === "admin" ? `<label class="heq">Equipe<select id="eqsel"><option value="">Todas</option>${S.eq.map((e) => `<option value="${esc(e.id)}"${e.id === S.eqSel ? " selected" : ""}>${esc(e.nome)}</option>`).join("")}</select></label>` : "";
-        return `<header class="hnew"><button class="burger" data-a="menuT" aria-label="Menu">&#9776;</button><img src="logo-branca.png" class="logo" alt="Controller BMS" onerror="this.style.display='none'">
+        return `<header class="hnew"><button class="burger" data-a="menuT" aria-label="Menu">&#9776;</button><img src="logo-branca.png" class="logo" alt="Controller BMS" onerror="this.style.display='none'"><h1 class="tela">${TITULO[S.view] || ""}</h1>
   <div class="hdir">${DB.mode === "firebase" ? '<button class="b o s hsair" data-a="logout">Sair</button>' : '<span class="chip warn">modo local</span>'}
   <div class="hinfo"><span id="savestat" class="chip ok">${saveLabel()}</span>${eqs}</div></div></header>`;
-      }
-      function vHeader() {
-        // linha de cima: logo à esquerda e botão Sair fixo à direita; embaixo: quem está logado e o estado de gravação
-        return `<header><div class="htop"><img src="logo-branca.png" class="logo" alt="Controller BMS" onerror="this.style.display='none'">
-  ${DB.mode === "firebase" ? '<button class="b o s hsair" data-a="logout">Sair</button>' : '<span class="chip warn">modo local</span>'}</div>
-  <div class="hr"><span class="chip chipuser">${esc(meuNome())} · ${PAPEIS[S.me.papel]}${S.me.equipeId ? " · " + esc(eqNome(S.me.equipeId)) : ""}</span><span id="savestat" class="chip ok">${saveLabel()}</span></div></header>`;
       }
       function vUserBox() {
         const eq = S.me.equipeId ? " · " + eqNome(S.me.equipeId) : "";
@@ -1888,17 +1241,17 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
 
       // primeiro acesso: a pessoa troca a senha que o administrador definiu
       function vTrocaSenha() {
-        return `<div class="card login"><img src="logo-branca.png" alt="Controller BMS" onerror="this.style.display='none'"><h3>Crie sua senha</h3>
+        return `<div class="entrada"><div class="entrada-foto"></div><div class="card login"><img class="marca" src="logo.png" alt="Controller BMS"><h3>Crie sua senha</h3>
   <p class="sm">Este é o seu primeiro acesso. Por segurança, troque a senha que recebeu por uma só sua </p><p class="sm"><b>${esc(POLITICA_SENHA)}</b></p>
   <label>Senha atual (a que você recebeu)</label><input id="tsatual" type="password" autocomplete="current-password">
   <label>Nova senha</label><input id="tsnova" type="password" autocomplete="new-password">
   <label>Repita a nova senha</label><input id="tsnova2" type="password" autocomplete="new-password">
   <button class="b" data-a="trocaSenha" style="width:100%">Salvar e entrar</button>${S.trocaVol ? '<button class="b o s" data-a="cancelaTroca">Cancelar</button>' : ""}<button class="b o s" data-a="logout">Sair</button>
-  <div class="err" id="tserr">${esc(S.trocaErro || "")}</div></div>`;
+  <div class="err" id="tserr">${esc(S.trocaErro || "")}</div></div></div>`;
       }
       function vSemAcesso() {
-        return `<div class="card login"><img src="logo-branca.png" alt="Controller BMS" onerror="this.style.display='none'"><h3>Sem acesso</h3><p>${esc(S.semAcesso)}</p>
-  ${DB.mode === "firebase" ? '<button class="b" data-a="logout" style="width:100%">Sair</button>' : ""}</div>`;
+        return `<div class="entrada"><div class="entrada-foto"></div><div class="card login"><img class="marca" src="logo.png" alt="Controller BMS"><h3>Sem acesso</h3><p>${esc(S.semAcesso)}</p>
+  ${DB.mode === "firebase" ? '<button class="b" data-a="logout" style="width:100%">Sair</button>' : ""}</div></div>`;
       }
       function vEquipeSel() {
         if (S.me.papel !== "admin") return "";
@@ -1941,13 +1294,14 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         const pv = pendVivas();
         const mp = pv.filter((p) => p.criadaPorId === S.user.uid).length;
         const vel = pv.filter((p) => idadeD(p.criada) > 30).length;
+        const n = (q) => ` <span class="n">${q}</span>`;
         let b = "";
         if (meu.length) b += `<button class="b" data-a="openVisit" data-id="${meu[0].id}">Continuar visita: ${esc(meu[0].clienteNome || cliNome(meu[0].clienteId))}</button>`;
         if (pode("simulados") || pode("simulado.fazer")) b += '<button class="b o" data-a="irSim">Realizar simulado</button>';
-        b += `<button class="b o" data-a="pf" data-f="minhas">Minhas pendências (${mp})</button>`;
-        if (vel) b += `<button class="b o" data-a="pf" data-f="antigas">Pendências com mais de 30 dias (${vel})</button>`;
-        return `<div class="card"><div class="atalhos">${b}</div>
-  <label style="margin-top:10px">Buscar em tudo</label><input id="gbusca" value="${esc(S.gq || "")}" placeholder="Cliente, MP, equipamento ou assunto…" autocomplete="off"><div id="gRes" style="margin-top:6px">${S.gq ? gBuscaRes(S.gq) : ""}</div></div>`;
+        b += `<button class="b o" data-a="pf" data-f="minhas">Minhas pendências${n(mp)}</button>`;
+        if (vel) b += `<button class="b o" data-a="pf" data-f="antigas">Pendências com mais de 30 dias${n(vel)}</button>`;
+        return `<div class="card"><input id="gbusca" class="busca-geral" value="${esc(S.gq || "")}" placeholder="Buscar cliente, MP, equipamento ou assunto" aria-label="Buscar em tudo" autocomplete="off"><div id="gRes">${S.gq ? gBuscaRes(S.gq) : ""}</div>
+  <div class="atalhos" style="margin-top:14px">${b}</div></div>`;
       }
       async function carregaResumo() {
         S.resumo = { carregando: true };
@@ -1987,8 +1341,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       }
 
       function vHome() {
-        let h = "";
-        h += vAtalhos();
+        let h = `<div class="inicio"><div class="i-topo">${vAtalhos()}</div><div class="i-lado">`;
         h += card("Nova visita", vNovaVisita());
         h += vAutLista();
         h += card(
@@ -1998,23 +1351,23 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
                 .map(
                   (
                     v,
-                  ) => `<div class="li"><div class="t"><b>${esc(v.clienteNome || cliNome(v.clienteId))}</b><span class="chip ${v.tipo === "corretiva" ? "red" : "ok"}">${v.tipo === "corretiva" ? "Corretiva" : "Preventiva"}</span></div>
+                  ) => `<div class="li"><div class="t"><b>${esc(v.clienteNome || cliNome(v.clienteId))}</b><span class="chip ${v.tipo === "corretiva" ? "am" : ""}">${v.tipo === "corretiva" ? "Corretiva" : "Preventiva"}</span></div>
     <div class="sm">${bd(v.data)} · ${esc(v.autorNome || v.tecnicos || "")}</div>
     <button class="b s" data-a="openVisit" data-id="${v.id}">${podeEditarVisita(v) ? "Continuar" : "Ver"}</button>${podeEditarVisita(v) ? `<button class="b o s" data-a="delRascunho" data-id="${v.id}">Descartar</button>` : ""}</div>`,
                 )
                 .join("")
             : '<p class="sm">Nenhuma visita em andamento.</p>',
         );
+        h += vResumo() + '</div><div class="i-lista">';
         const PF = S.pf || "todas";
         const pfOk = (p) => (PF === "minhas" ? p.criadaPorId === S.user.uid : PF === "antigas" ? idadeD(p.criada) > 30 : true);
         const gr = {};
         pendVivas().filter(pfOk).forEach((p) => (gr[p.clienteId] = gr[p.clienteId] || []).push(p));
         Object.values(gr).forEach((l) => l.sort((a, b) => String(a.criada).localeCompare(String(b.criada))));
         const ids = Object.keys(gr).sort((a, b) => String(gr[a][0].criada).localeCompare(String(gr[b][0].criada)) || cliNome(a).localeCompare(cliNome(b), "pt-BR"));
-        const filtros = [["todas", "Todas"], ["minhas", "Minhas"], ["antigas", "Mais de 30 dias"]].map(([k, n]) => `<button class="b s ${PF === k ? "" : "o"}" data-a="pf" data-f="${k}" style="margin:0 6px 6px 0">${n}</button>`).join("");
-        h += card(
-          "Pendências em aberto",
-          filtros + (ids.length
+        const filtros = [["todas", "Todas"], ["minhas", "Minhas"], ["antigas", "Mais de 30 dias"]].map(([k, n]) => `<button class="b s ${PF === k ? "" : "o"}" data-a="pf" data-f="${k}">${n}</button>`).join("");
+        h += `<div class="card"><div class="cab-card"><h2>Pendências em aberto</h2><div class="opcoes">${filtros}</div></div>${
+          (ids.length
             ? ids
                 .map(
                   (
@@ -2026,10 +1379,9 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       .join(" · ")}${gr[id].length > 3 ? " …" : ""}</div></div>`,
                 )
                 .join("")
-            : '<p class="sm">Nenhuma pendência neste filtro.</p>'),
-        );
-        h += vResumo();
-        h += '<div class="card"><button class="b o" data-a="abreConc">Ver pendências concluídas</button></div>';
+            : '<p class="sm">Nenhuma pendência neste filtro.</p>')
+        }</div>`;
+        h += '<button class="b o" data-a="abreConc" style="margin:0">Ver pendências concluídas</button></div></div>';
         return h;
       }
 
@@ -2088,7 +1440,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         if (exc) {
           const meu = exc.status === "em_uso" && exc.usadaPorId === S.user.uid;
           topo =
-            `<div class="note" style="background:#fff6e0">Acesso temporário: este cliente é da <b>${esc(eqNome(exc.equipeDonaId))}</b>, não da sua equipe. Exceção aberta por ${esc(exc.criadaPorNome)} (${esc(eqNome(exc.equipeDonaId))}), válida em ${bd(exc.data)}.</div>` +
+            `<div class="note">Acesso temporário: este cliente é da <b>${esc(eqNome(exc.equipeDonaId))}</b>, não da sua equipe. Exceção aberta por ${esc(exc.criadaPorNome)} (${esc(eqNome(exc.equipeDonaId))}), válida em ${bd(exc.data)}.</div>` +
             (exc.status === "aguardando" && autValida(exc)
               ? '<button class="b" data-a="nvExc" data-tipo="preventiva">Nova visita preventiva</button><button class="b o" data-a="nvExc" data-tipo="corretiva">Nova visita corretiva</button><p class="sm">Só uma visita pode ser feita com esta autorização.</p>'
               : meu
@@ -2097,7 +1449,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         } else
           topo =
             '<button class="b" data-a="nvCli" data-tipo="preventiva">Nova visita preventiva</button><button class="b o" data-a="nvCli" data-tipo="corretiva">Nova visita corretiva</button>';
-        let h = `<div class="card cinl"><div class="top"><button class="b o s" data-v="clientes" style="margin:0">Clientes</button>${c.arquivado ? '<span class="chip">arquivado</span>' : ""}${exc ? '<span class="chip am">temporário</span>' : ""}</div>
+        let h = `<div class="card cinl"><div class="top"><button class="b volta s" data-v="clientes" style="margin:0">Clientes</button>${c.arquivado ? '<span class="chip">arquivado</span>' : ""}${exc ? '<span class="chip am">temporário</span>' : ""}</div>
   <h3 class="rd">${esc(c.unidade)}</h3><div class="cacts">${topo}</div></div>
   <div class="tabs">${tabs.map(([t, n]) => `<button class="${S.tab === t ? "on" : ""}" data-a="tab" data-t="${t}">${n}</button>`).join("")}</div>`;
         h += '<div class="aux">';
@@ -2256,7 +1608,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
       const visLi = (
         v,
-      ) => `<div class="li"><div class="t"><b>${bd(v.data)}</b><span><span class="chip ${v.tipo === "corretiva" ? "red" : "ok"}">${v.tipo === "corretiva" ? "Corretiva" : "Preventiva"}</span> <span class="chip ${v.status === "encerrada" ? "ok" : "warn"}">${v.status === "encerrada" ? "Encerrada" : "Rascunho"}</span></span></div>
+      ) => `<div class="li"><div class="t"><b>${bd(v.data)}</b><span><span class="chip ${v.tipo === "corretiva" ? "am" : ""}">${v.tipo === "corretiva" ? "Corretiva" : "Preventiva"}</span> <span class="chip ${v.status === "encerrada" ? "ok" : "warn"}">${v.status === "encerrada" ? "Encerrada" : "Rascunho"}</span></span></div>
     <div class="sm">${esc(v.autorNome || v.tecnicos || "")}</div>
     <button class="b s" data-a="openVisit" data-id="${v.id}">${podeEditarVisita(v) ? (v.status === "encerrada" ? "Reabrir" : "Continuar") : "Ver"}</button>${v.snap ? `<button class="b o s" data-a="dlVisit" data-id="${v.id}">Baixar Word</button>` : ""}${pode("visita.excluir") ? `<button class="b o s" data-a="delVisit" data-id="${v.id}">Excluir</button>` : ""}</div>`;
       const visCasa = (v) => {
@@ -2524,17 +1876,12 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       }
       const itemFields = (b, semStatus, soSolucao, c) => {
         const dsp = campoDisp(b, c);
-        const a =
-          fIn(b + ".titulo", "Equipamento / assunto") +
-          fSel(b + ".tipoId", "Tipo de equipamento (todos do catálogo)", [["", "— nenhum / assunto geral —"], ...S.cat.tipos.map((t) => [t.id, `${t.sis} · ${t.nome}`])]) +
-          (c && c.eqs && c.eqs.length ? fSel(b + ".eqId", "Equipamento do cliente (opcional)", eqOpcoes(c)) : "") +
-          fTa(b + ".problema", "Problema reportado", { rows: 2 }) +
-          fTa(b + ".diag", "Diagnóstico", { rows: 2 }) +
-          fTa(b + ".acoes", "Ações executadas (uma por linha)", { lines: true, rows: 3 });
         const a1 =
+          '<div class="g">' +
           fIn(b + ".titulo", "Equipamento / assunto") +
           fSel(b + ".tipoId", "Tipo de equipamento (todos do catálogo)", [["", "— nenhum / assunto geral —"], ...S.cat.tipos.map((t) => [t.id, `${t.sis} · ${t.nome}`])]) +
           (c && c.eqs && c.eqs.length ? fSel(b + ".eqId", "Equipamento do cliente (opcional)", eqOpcoes(c)) : "") +
+          "</div>" +
           (dsp.inp ? `<div class="g">${dsp.inp}${soSolucao ? "" : dsp.sit}</div>` : "") +
           (soSolucao ? "" : `<div class="g">${campoCausa(b, c)}</div>`) +
           fTa(b + ".problema", "Problema reportado", { rows: 2 }) +
@@ -2632,15 +1979,13 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         if (!v || !c) return '<p class="center">Visita não carregada.</p>';
         const prev = v.tipo === "preventiva",
           edita = podeEditarVisita(v);
-        let h = `<div class="card"><div class="top"><button class="b o s" data-a="goHome" style="margin:0">Início</button><span class="chip ${prev ? "ok" : "red"}">${prev ? "Preventiva" : "Corretiva"}</span></div>
-  <h3 style="margin-top:8px">${esc(c.unidade)}</h3>${v.status === "encerrada" && edita ? '<div class="note">Visita encerrada. Se alterar algo, gere o Word de novo para atualizar o relatório.</div>' : ""}
-  ${v.excecao ? `<div class="note" style="background:#fff6e0">Visita em exceção: cliente da ${esc(eqNome(v.equipeId))}. O relatório sai com o nome da ${esc(eqNome(v.equipeAutorId))}.</div>` : ""}${edita ? "" : `<div class="note">Visita de ${esc(v.autorNome || v.tecnicos || "outro usuário")}. Você pode ver e baixar o Word, mas não alterar.</div>${v.snap ? '<button class="b" data-a="dlAtual">Baixar Word</button>' : ""}`}</div>`;
-        let b = `<div class="card"><div class="g">${fIn("visit.data", "Data", { type: "date" })}${fIn("visit.tecnicos", "Técnicos", { list: "dlTec" })}${fIn("visit.ini", "Início", { type: "time" })}${fIn("visit.fim", "Término", { type: "time" })}${fIn("visit.numero", "Nº do relatório")}${fIn("visit.hora", "Hora (cabeçalho)", { type: "time" })}${fIn("visit.custo", "Custo (R$)")}</div>
-  ${fSel(
+        let h = `<div class="card cinl"><button class="b volta s" data-a="goHome">Início</button><h3>${esc(c.unidade)}</h3><span class="chip${prev ? "" : " am"}">${prev ? "Preventiva" : "Corretiva"}</span>${v.status === "encerrada" && edita ? '<div class="note">Visita encerrada. Se alterar algo, gere o Word de novo para atualizar o relatório.</div>' : ""}
+  ${v.excecao ? `<div class="note">Visita em exceção: cliente da ${esc(eqNome(v.equipeId))}. O relatório sai com o nome da ${esc(eqNome(v.equipeAutorId))}.</div>` : ""}${edita ? "" : `<div class="note">Visita de ${esc(v.autorNome || v.tecnicos || "outro usuário")}. Você pode ver e baixar o Word, mas não alterar.</div>${v.snap ? '<button class="b" data-a="dlAtual">Baixar Word</button>' : ""}`}</div>`;
+        let b = `<div class="card"><div class="g">${fIn("visit.data", "Data", { type: "date" })}${fIn("visit.tecnicos", "Técnicos", { list: "dlTec" })}${fIn("visit.ini", "Início", { type: "time" })}${fIn("visit.fim", "Término", { type: "time" })}${fIn("visit.numero", "Nº do relatório")}${fIn("visit.hora", "Hora (cabeçalho)", { type: "time" })}${fIn("visit.custo", "Custo (R$)")}${fSel(
     "visit.corr",
     "Correção",
     CORRECOES.map((x) => [x, x]),
-  )}</div>`;
+  )}</div></div>`;
         if (prev) b += vSistemasVisita();
         b += `<div class="card"><h2>${prev ? "Corretivas técnicas" : "Atendimento corretivo"}</h2>${prev ? '<p class="sm">Preencha só se houve correção nesta visita. Se desmarcar "Resolvido", o item vira pendência do cliente.</p>' : '<p class="sm">Se desmarcar "Resolvido", o item vira pendência do cliente.</p>'}
   ${v.itens.map((it, i) => `<div class="eq">${itemFields("visit.itens." + i, false, false, c)}${fChk(`visit.itens.${i}.resolvido`, "Resolvido nesta visita")}<button class="b o s" data-a="delItem" data-i="${i}">remover</button></div>`).join("")}
@@ -2686,7 +2031,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
                 const fechado = compacto && !(S.eqAtvAb || {})[e.id];
                 return (
                   `<div class="eq">${fChk(`visit.ver.${e.id}.off`, `<b>${esc(nomeEq(c, e))}</b> <small>${esc(e.local)}</small>`, { inv: true, r: true })}` +
-                  (compacto && !st.off ? `<button class="b o s" data-a="eqAtv" data-e="${esc(e.id)}" style="margin:2px 0 4px">${fechado ? "Atividades e status ▸" : "Fechar ▴"}</button>${fechado && (Object.values(st.no || {}).some(Boolean) || (st.st && st.st !== STATUS_EQ[0])) ? ' <span class="chip warn">alterado</span>' : ""}` : "") +
+                  (compacto && !st.off ? `<button class="b o s" data-a="eqAtv" data-e="${esc(e.id)}" style="margin:2px 0 4px">${fechado ? "Atividades e status" : "Fechar"}</button>${fechado && (Object.values(st.no || {}).some(Boolean) || (st.st && st.st !== STATUS_EQ[0])) ? ' <span class="chip warn">alterado</span>' : ""}` : "") +
                   (st.off || fechado
                     ? ""
                     : selInvBloco(e, st) +
@@ -2761,7 +2106,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
             "</div>";
         }
         return (
-          `<div style="background:#f6f7f9;border-radius:8px;padding:8px 10px;margin:6px 0"><div class="row" style="align-items:center;margin:0"><span><b>Dispositivos com preventiva:</b> <span data-selcnt="${esc(e.id)}" data-tot="${ds.length}">${n} de ${ds.length}</span></span>` +
+          `<div class="note info"><div class="row" style="align-items:center;margin:0"><span><b>Dispositivos com preventiva:</b> <span data-selcnt="${esc(e.id)}" data-tot="${ds.length}">${n} de ${ds.length}</span></span>` +
           `<button class="b ${ab ? "o " : ""}s" data-a="selAbre" data-e="${esc(e.id)}" style="margin:0">${ab ? "Fechar lista" : "Escolher dispositivos"}</button></div>` +
           (n ? "" : '<div class="sm">Ainda não escolhidos: o relatório sai só com o nome do grupo. Escolha em quais foi feita a preventiva; todos recebem as atividades marcadas abaixo.</div>') +
           lista +
@@ -2789,7 +2134,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         if (!S.catSis) {
           // nível 1: só os sistemas
           return `<div class="card"><label style="margin-top:0">Buscar equipamento no catálogo</label><input id="cbusca" value="${esc(S.catBusca)}" placeholder="Ex.: NVR, câmera, controladora…" autocomplete="off">
-    ${edita ? '<button class="b" data-a="addSis">+ novo sistema</button>' : ""}<p class="sm">Tudo que está aqui vale para todas as equipes e clientes. Mudanças não alteram relatórios já encerrados.</p></div>${edita ? vCatImport() : ""}<div id="listaCat">${vCatLista()}</div>`;
+    ${edita ? '<button class="b" data-a="addSis">+ novo sistema</button>' : ""}<p class="sm">Tudo que está aqui vale para todas as equipes e clientes. Mudanças não alteram relatórios já encerrados.</p></div><div id="listaCat" class="card">${vCatLista()}</div>${edita ? vCatImport() : ""}`;
         }
         const si = S.cat.sis.findIndex((x) => x.sigla === S.catSis),
           sis = S.cat.sis[si];
@@ -2797,7 +2142,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           S.catSis = "";
           return vCatalogo();
         }
-        return `<div class="card"><div class="top"><button class="b o s" data-a="catVolta" style="margin:0">Sistemas</button>${pode("catalogo.excluir") ? '<button class="b o s" data-a="delSis" style="margin:0">Excluir sistema</button>' : ""}</div>
+        return `<div class="card"><div class="top"><button class="b volta s" data-a="catVolta" style="margin:0">Sistemas</button>${pode("catalogo.excluir") ? '<button class="b o s" data-a="delSis" style="margin:0">Excluir sistema</button>' : ""}</div>
     <h3 class="rd" style="margin-top:8px">${esc(sis.sigla)}</h3>${ro(fIn(`cat.sis.${si}.nome`, "Nome do sistema"), edita)}
     <label>Buscar neste sistema</label><input id="cbusca" value="${esc(S.catBusca)}" placeholder="Nome do equipamento…" autocomplete="off"></div><div id="listaCat">${vCatTipos()}</div>`;
       }
@@ -3200,7 +2545,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
                   .map(
                     (
                       v,
-                    ) => `<div class="li" style="cursor:default"><div class="t"><b>${bd(v.data)} · ${esc(nomeCliRel(v.clienteId, v.clienteNome))}</b><span><span class="chip ${v.tipo === "corretiva" ? "red" : "ok"}">${v.tipo === "corretiva" ? "Corretiva" : "Preventiva"}</span> <span class="chip ${v.status === "encerrada" ? "ok" : "warn"}">${v.status === "encerrada" ? "Encerrada" : "Em andamento"}</span>${v.excecao ? ' <span class="chip am">exceção</span>' : ""}</span></div>
+                    ) => `<div class="li" style="cursor:default"><div class="t"><b>${bd(v.data)} · ${esc(nomeCliRel(v.clienteId, v.clienteNome))}</b><span><span class="chip ${v.tipo === "corretiva" ? "am" : ""}">${v.tipo === "corretiva" ? "Corretiva" : "Preventiva"}</span> <span class="chip ${v.status === "encerrada" ? "ok" : "warn"}">${v.status === "encerrada" ? "Encerrada" : "Em andamento"}</span>${v.excecao ? ' <span class="chip am">exceção</span>' : ""}</span></div>
       <div class="sm">${esc(tecV(v))} · ${esc(eqNome(v.equipeAutorId || v.equipeId))}${v.criada ? " · criada em " + bd(dMs(v.criada)) : ""}</div>
       <button class="b s" data-a="relAbreVisita" data-id="${v.id}">Abrir</button>${v.snap ? `<button class="b o s" data-a="relWord" data-id="${v.id}">Baixar Word</button>` : ""}</div>`,
                   )
@@ -3554,7 +2899,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
         const l = audOrd();
         return card(
           "Auditoria",
-          `<div class="top"><button class="b o s" data-v="config" style="margin:0">Voltar</button><span class="chip ok">ao vivo</span></div>
+          `<div class="top"><button class="b volta s" data-v="config" style="margin:0">Configurações</button><span class="chip ok">ao vivo</span></div>
   <p class="sm">Entradas, exclusões, mudanças de usuário e visitas encerradas. A lista se atualiza sozinha enquanto esta página está aberta.</p>
   <div class="g">${fIn("aud.dia", "Dia", { type: "date" })}</div><button class="b o s" data-a="audCarrega">Ver este dia</button>
   <p class="sm" style="margin-top:8px"><b>${l.length}</b> evento(s) em ${bd(S.aud.dia)}</p>` +
@@ -3884,7 +3229,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       function vConcluidas() {
         if (!S.conc) S.conc = { pronto: false, carregando: false, lista: [], q: "", erro: "", per: "180" };
         const C = S.conc;
-        const topo = `<div class="card"><div class="top"><button class="b o s" data-v="home" style="margin:0">Início</button><button class="b o s" data-a="concAtualiza" style="margin:0">Atualizar</button></div><h3 class="rd" style="margin-top:8px">Pendências concluídas</h3><div class="g">${fSel("conc.per", "Período", [["90", "Últimos 90 dias"], ["180", "Últimos 6 meses"], ["365", "Último ano"], ["todos", "Tudo (mais lento)"]], { r: true })}</div>${S.semIndice ? '<p class="sm">Índice do Firebase ainda não criado: lendo tudo.</p>' : ""}`;
+        const topo = `<div class="card"><div class="top"><button class="b volta s" data-v="home" style="margin:0">Início</button><button class="b o s" data-a="concAtualiza" style="margin:0">Atualizar</button></div><div class="g">${fSel("conc.per", "Período", [["90", "Últimos 90 dias"], ["180", "Últimos 6 meses"], ["365", "Último ano"], ["todos", "Tudo (mais lento)"]], { r: true })}</div>${S.semIndice ? '<p class="sm">Índice do Firebase ainda não criado: lendo tudo.</p>' : ""}`;
         if (!C.pronto) {
           if (!C.carregando) carregaConc();
           return topo + '<p class="center">Carregando…</p></div>';
@@ -4004,6 +3349,11 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
           `<div class="shell">` + vNav() +
           `<div class="main"><main class="painel" data-tela="${S.view}">` + VIEWS[S.view]() + "</main></div></div>" +
           `<datalist id="dlStatus">${STATUS_ITEM.map((x) => `<option value="${esc(x)}">`).join("")}</datalist><datalist id="dlTec">${nomes.map((x) => `<option value="${esc(x)}">`).join("")}</datalist>`;
+        // celular: a barra de abas rola para o lado; deixa a aba aberta à vista
+        for (const t of document.querySelectorAll(".tabs, .bnav")) {
+          const on = t.scrollWidth > t.clientWidth && t.querySelector(".on");
+          if (on) t.scrollLeft = on.getBoundingClientRect().left - t.getBoundingClientRect().left - (t.clientWidth - on.offsetWidth) / 2;
+        }
         if (keep) {
           window.scrollTo(0, y);
           const np = document.querySelector(".painel");
@@ -5936,7 +5286,7 @@ details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
       }
       function vVsPergunta(v, q, inv) {
         const b = `vs.r.${q.k}`;
-        const dica = inv && inv.dica[q.k] ? `<div class="sm" style="color:#2E5E8C;margin:2px 0 4px">Inventário (${esc(inv.fonte)}): ${esc(inv.dica[q.k])}</div>` : "";
+        const dica = inv && inv.dica[q.k] ? `<div class="dica">Inventário (${esc(inv.fonte)}): ${esc(inv.dica[q.k])}</div>` : "";
         let h = `<div class="vsq"><b>${esc(q.n)} ${esc(q.t)}</b>${dica}`;
         if (q.ano) h += `<div class="row">${vsIn(b + ".ano", "Ano em que entrou em operação", "Ex.: 2019", { type: "number" })}${vsIn(b + ".tx", "Observação (opcional)", "")}</div>`;
         else if (q.op)

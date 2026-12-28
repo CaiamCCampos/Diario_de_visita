@@ -5,7 +5,7 @@
     <meta name="google" content="notranslate" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Simulado SDAI</title>
-    <meta name="theme-color" content="#c81e2c" />
+    <meta name="theme-color" content="#22252a" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Diário" />
@@ -14,694 +14,8 @@
     <link rel="icon" type="image/png" href="icon-192.png" />
     <script src="vendor/docx-8.5.0.umd.js"></script>
     <script src="config.js"></script>
-    <style>
-      :root {
-        --r: #c81e2c;
-        --rd: #8f0f19;
-        --l: #e6e0e0;
-        --d: #7a6d6d;
-        --ok: #1f8a3b;
-        --warn: #c47a00;
-      }
-      * {
-        box-sizing: border-box;
-      }
-      body {
-        margin: 0;
-        font:
-          15px/1.4 system-ui,
-          -apple-system,
-          "Segoe UI",
-          Roboto,
-          sans-serif;
-        color: #201616;
-        background: #fff;
-      }
-      .app {
-        max-width: 980px;
-        margin: 0 auto;
-        padding: 10px 10px 80px;
-      }
-      header {
-        border: 1px solid var(--l);
-        border-top: 4px solid var(--r);
-        border-radius: 10px;
-        padding: 10px 14px;
-        margin-bottom: 10px;
-      }
-      .hrow {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        flex-wrap: wrap;
-      }
-      .logo {
-        height: 30px;
-        max-width: 60vw;
-      }
-      .htop {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-      }
-      .htop .logo {
-        min-width: 0;
-        max-width: calc(100% - 90px);
-        object-fit: contain;
-        object-position: left center;
-      }
-      .hsair {
-        flex: 0 0 auto;
-        margin: 0;
-      }
-      .hr {
-        display: flex;
-        gap: 8px;
-        align-items: center;
-        flex-wrap: wrap;
-        margin-top: 8px;
-      }
-      .hr .chipuser {
-        border-radius: 14px;
-        white-space: normal;
-        min-width: 0;
-        overflow-wrap: anywhere;
-      }
-      .chip {
-        font-size: 11px;
-        border: 1px solid var(--l);
-        border-radius: 20px;
-        padding: 3px 9px;
-        color: var(--d);
-        white-space: nowrap;
-        display: inline-block;
-      }
-      .chip.ok {
-        color: var(--ok);
-        border-color: var(--ok);
-      }
-      .chip.warn {
-        color: var(--warn);
-        border-color: var(--warn);
-      }
-      .chip.red {
-        color: var(--r);
-        border-color: var(--r);
-      }
-      nav,
-      .tabs {
-        display: flex;
-        gap: 2px;
-        border-bottom: 1px solid var(--l);
-        margin-bottom: 12px;
-        overflow-x: auto;
-      }
-      nav button,
-      .tabs button {
-        background: none;
-        border: 0;
-        border-bottom: 2px solid transparent;
-        padding: 10px 14px;
-        cursor: pointer;
-        color: var(--d);
-        font: inherit;
-        font-weight: 600;
-        white-space: nowrap;
-      }
-      nav button.on,
-      .tabs button.on {
-        color: var(--r);
-        border-color: var(--r);
-      }
-      .card {
-        border: 1px solid var(--l);
-        border-radius: 10px;
-        padding: 14px;
-        margin-bottom: 12px;
-      }
-      .card h2 {
-        font-size: 13px;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        color: var(--r);
-        margin: 0 0 10px;
-      }
-      h3 {
-        margin: 0 0 6px;
-        font-size: 17px;
-      }
-      .g {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 0 10px;
-      }
-      label {
-        display: block;
-        font-size: 12px;
-        color: var(--d);
-        margin: 8px 0 3px;
-      }
-      input,
-      select,
-      textarea {
-        width: 100%;
-        padding: 10px;
-        border: 1px solid var(--l);
-        border-radius: 6px;
-        font: inherit;
-        background: #fbfbfb;
-      }
-      input:focus,
-      select:focus,
-      textarea:focus {
-        outline: 2px solid var(--r);
-        outline-offset: 1px;
-      }
-      textarea {
-        resize: vertical;
-      }
-      .g > *,
-      .row > * {
-        min-width: 0;
-      }
-      input[type="date"],
-      input[type="time"] {
-        display: block;
-        min-width: 0;
-        max-width: 100%;
-        -webkit-appearance: none;
-        appearance: none;
-        min-height: 43px;
-        line-height: 1.2;
-      }
-      input[type="date"]::-webkit-date-and-time-value,
-      input[type="time"]::-webkit-date-and-time-value {
-        text-align: left;
-        min-width: 0;
-      }
-      .top .nm {
-        min-width: 0;
-        overflow-wrap: anywhere;
-      }
-      .top {
-        flex-wrap: wrap;
-      }
-      .li .t {
-        flex-wrap: wrap;
-      }
-      .b {
-        background: var(--r);
-        color: #fff;
-        border: 0;
-        border-radius: 6px;
-        padding: 11px 15px;
-        font: inherit;
-        font-weight: 600;
-        cursor: pointer;
-        margin: 6px 6px 0 0;
-      }
-      .b:hover {
-        background: var(--rd);
-      }
-      .b.o {
-        background: #fff;
-        color: #201616;
-        border: 1px solid var(--l);
-      }
-      .b.o:hover {
-        background: #f6f2f2;
-      }
-      .b.s {
-        padding: 7px 10px;
-        font-size: 12.5px;
-      }
-      .row {
-        display: flex;
-        gap: 8px;
-        flex-wrap: wrap;
-        align-items: flex-end;
-      }
-      .row > * {
-        flex: 1;
-        min-width: 140px;
-      }
-      .eq {
-        border: 1px solid var(--l);
-        border-left: 3px solid var(--r);
-        border-radius: 8px;
-        padding: 10px 12px;
-        margin: 10px 0;
-      }
-      .k {
-        display: flex;
-        gap: 9px;
-        align-items: center;
-        margin: 6px 0;
-        color: #201616;
-        font-size: 14px;
-      }
-      .k input {
-        width: auto;
-        transform: scale(1.2);
-      }
-      small,
-      .sm {
-        color: var(--d);
-        font-size: 12.5px;
-      }
-      .li {
-        border: 1px solid var(--l);
-        border-radius: 8px;
-        padding: 11px 13px;
-        margin: 8px 0;
-        cursor: pointer;
-      }
-      .li:hover {
-        background: #faf6f6;
-      }
-      .li .t {
-        display: flex;
-        justify-content: space-between;
-        gap: 8px;
-        align-items: center;
-      }
-      .note {
-        background: #fff3b0;
-        border-radius: 6px;
-        padding: 8px 10px;
-        margin: 8px 0;
-        font-size: 13px;
-      }
-      .top {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 8px;
-      }
-      .center {
-        text-align: center;
-        padding: 40px 10px;
-        color: var(--d);
-      }
-      .login {
-        max-width: 380px;
-        margin: 40px auto;
-      }
-      .login img {
-        max-width: 100%;
-      }
-      .err {
-        color: var(--r);
-        font-size: 13px;
-        min-height: 18px;
-        margin-top: 8px;
-      }
-      details summary {
-        cursor: pointer;
-        color: var(--r);
-        font-size: 13px;
-        margin: 8px 0;
-      }
-      #toast {
-        position: fixed;
-        left: 50%;
-        bottom: 18px;
-        transform: translateX(-50%);
-        background: #201616;
-        color: #fff;
-        padding: 10px 16px;
-        border-radius: 8px;
-        font-size: 14px;
-        display: none;
-        z-index: 9;
-        max-width: 90vw;
-      }
-      details.eq > summary {
-        font-size: 15px;
-        margin: 0;
-      }
-      details.eq > summary.sp {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-      }
-      details.eq > summary.sp .chip {
-        margin-left: auto;
-        flex: 0 0 auto;
-      }
-      .rd {
-        color: var(--r);
-      }
-      .b.am,
-      .chip.am {
-        color: #8a5a00;
-        border-color: #c47a00;
-        background: #fff6e0;
-      }
-      fieldset.ro {
-        border: 0;
-        padding: 0;
-        margin: 0;
-        min-width: 0;
-      }
-      .ro .b,
-      .ro summary ~ .b {
-        display: none;
-      }
-      @media (max-width: 640px) {
-        .g {
-          grid-template-columns: 1fr;
-        }
-      }
-
-      /* ===== LAYOUT: cabeçalho escuro (logo branca), sistema centralizado e fundo no computador ===== */
-      header {
-        background: #18222e;
-        border: 0;
-        border-top: 4px solid var(--r);
-        border-radius: 12px;
-        color: #fff;
-      }
-      .htop .logo {
-        height: 60px;
-        max-width: calc(100% - 90px);
-      }
-      header .chip {
-        color: #d7dde5;
-        border-color: rgba(255, 255, 255, 0.35);
-        background: transparent;
-      }
-      header .chip.ok {
-        color: #6fd48b;
-        border-color: #6fd48b;
-      }
-      header .chip.warn {
-        color: #ffc15a;
-        border-color: #ffc15a;
-      }
-      header .b.o {
-        background: transparent;
-        color: #fff;
-        border-color: rgba(255, 255, 255, 0.5);
-      }
-      .login img {
-        display: block;
-        width: 100%;
-        max-width: 100%;
-        box-sizing: border-box;
-        background: #18222e;
-        border-radius: 10px;
-        padding: 14px 18px;
-        margin-bottom: 12px;
-      }
-      @media (min-width: 900px) {
-        body {
-          background: #0d2a4d url(fundo.jpg) center / cover fixed no-repeat;
-          min-height: 100vh;
-        }
-        .app {
-          margin: 28px auto;
-          max-width: 1000px;
-          padding: 18px 22px 40px;
-          border-radius: 16px;
-          background: #fff;
-          box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
-        }
-        .app:has(> .login) {
-          background: transparent;
-          box-shadow: none;
-        }
-        .login {
-          margin-top: 10vh;
-          background: #fff;
-          box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
-        }
-      }
-    /* ===== Foto no fundo do cabeçalho e do logo do login (fundo-topo.jpg) ===== */
-header{background:linear-gradient(rgba(10,25,45,.45),rgba(10,25,45,.45)),url(fundo.jpg) center 50%/cover no-repeat !important;border-top:4px solid var(--r)}
-.htop{padding-top:6px;padding-bottom:6px}
-.htop .logo{height:64px}
-@media (min-width:900px){
- body{background:#0d2a4d url(fundo.jpg) center/cover fixed no-repeat}
- 
- .htop .logo{height:84px}
- .login{margin-top:10vh}
- .login img{background:linear-gradient(rgba(10,25,45,.45),rgba(10,25,45,.45)),url(fundo.jpg) center 50%/cover no-repeat !important;border-radius:10px;padding:22px 30px;box-sizing:border-box}
-}
-.login img{background:linear-gradient(rgba(10,25,45,.45),rgba(10,25,45,.45)),url(fundo.jpg) center 50%/cover no-repeat !important}
-
-/* ===== Tela fixa SÓ NO COMPUTADOR (a partir de 900 px): a página não rola; o card principal tem altura fixa
-   e o conteúdo rola dentro dele. No celular a página rola normalmente, como antes. ===== */
-@media (min-width: 900px) {
-  html,
-  body {
-    height: 100%;
-    overflow: hidden;
-    overscroll-behavior: none;
-  }
-  .app {
-    height: calc(100dvh - 40px);
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    box-sizing: border-box;
-    margin: 20px auto;
-    padding-bottom: 18px;
-  }
-  .app > header,
-  .app > nav,
-  .app > .card {
-    flex: none;
-  }
-  .app > .card.login {
-    max-height: 100%;
-    overflow-y: auto;
-  }
-  .painel {
-    --p: 0.8;
-    flex: 0 1 auto;
-    min-height: 0;
-    height: calc(var(--p) * 100dvh);
-    overflow-y: auto;
-    overflow-x: hidden;
-    overscroll-behavior: contain;
-    border: 1px solid var(--l);
-    border-radius: 14px;
-    background: #fbf9f9;
-    padding: 10px;
-    margin-top: 8px;
-  }
-  /* altura de cada tela, em % da altura da tela do aparelho */
-  .painel[data-tela="home"] { --p: 0.62; }
-  .painel[data-tela="clientes"] { --p: 0.72; }
-  .painel[data-tela="cliente"] { --p: 0.85; }
-  .painel[data-tela="visita"] { --p: 0.88; }
-  .painel[data-tela="catalogo"] { --p: 0.78; }
-  .painel[data-tela="relatorios"] { --p: 0.85; }
-  .painel[data-tela="simulados"] { --p: 0.85; }
-  .painel[data-tela="concluidas"] { --p: 0.85; }
-  .painel[data-tela="usuarios"] { --p: 0.8; }
-  .painel[data-tela="config"] { --p: 0.55; }
-  /* cliente e visita: topo parado + card auxiliar que leva o conteúdo */
-  .painel[data-tela="cliente"],
-  .painel[data-tela="visita"] {
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-    padding: 10px 10px 0;
-  }
-  .painel[data-tela="cliente"] > .card,
-  .painel[data-tela="cliente"] > .tabs,
-  .painel[data-tela="visita"] > .card {
-    flex: none;
-  }
-  .painel[data-tela="cliente"] > .tabs { margin: 6px 0; }
-  .painel[data-tela="cliente"] > .card,
-  .painel[data-tela="visita"] > .card { padding: 8px 12px; }
-  .painel[data-tela="cliente"] > .card h3,
-  .painel[data-tela="visita"] > .card h3 { margin: 4px 0 0; font-size: 17px; }
-  .painel[data-tela="cliente"] > .card .b {
-    display: inline-block;
-    width: auto;
-    padding: 8px 12px;
-    margin: 6px 6px 0 0;
-    font-size: 14px;
-  }
-  .aux {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    margin: 0 -4px;
-    padding: 10px 6px 12px;
-    background: #fff;
-    border: 1px solid var(--l);
-    border-radius: 12px 12px 0 0;
-    box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.06);
-  }
-  .aux > .card { box-shadow: none; }
-  .aux { scrollbar-width: none; -ms-overflow-style: none; }
-  .aux::-webkit-scrollbar { display: none; width: 0; height: 0; }
-}
-
-/* ===== Computador: foto em alta qualidade (fundoh.png). Se o arquivo não existir, usa o fundo.jpg ===== */
-@media (min-width: 900px) {
-  body {
-    background:
-      url(fundoh.png) center / cover fixed no-repeat,
-      #0d2a4d url(fundo.jpg) center / cover fixed no-repeat;
-  }
-  header {
-    background:
-      linear-gradient(rgba(10, 25, 45, 0.45), rgba(10, 25, 45, 0.45)),
-      url(fundoh.png) center 50% / cover no-repeat,
-      url(fundo.jpg) center 50% / cover no-repeat !important;
-  }
-  .login img {
-    background:
-      linear-gradient(rgba(10, 25, 45, 0.45), rgba(10, 25, 45, 0.45)),
-      url(fundoh.png) center 50% / cover no-repeat,
-      url(fundo.jpg) center 50% / cover no-repeat !important;
-  }
-}
-
-/* Celular: foto no fundo e sistema numa caixa branca */
-@media (max-width: 899px) {
-  body { background: #0d2a4d url(fundo.jpg) center / cover fixed no-repeat; }
-  .app { width: calc(100% - 20px); margin: 10px auto; padding: 10px 10px 20px; background: #fff; border-radius: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.35); }
-  .app:has(> .login) { background: transparent; box-shadow: none; }
-}
-
-/* Fundos brancos e menu de navegação arredondado */
-nav, .tabs { background: #fff; border: 1px solid var(--l); border-radius: 14px; padding: 0 6px; }
-nav button, .tabs button { border-radius: 10px 10px 0 0; }
-.card { background: #fff; }
-label { background: #fff; }
-@media (max-width: 899px) {
-  label { display: block; padding: 2px 4px; border-radius: 6px; }
-}
-
-/* setas iguais em todos os menus (o flex do summary.sp escondia a seta nativa) */
-details.eq > summary { list-style: none; }
-details.eq > summary::-webkit-details-marker { display: none; }
-details.eq > summary::before { content: "\25B6"; display: inline-block; flex: 0 0 auto; font-size: 10px; line-height: 1; color: var(--r); margin-right: 8px; transition: transform .15s; }
-details.eq[open] > summary::before { transform: rotate(90deg); }
-details.eq > summary.sp::before { margin-right: 0; }
-details.eq > summary .sm.sub { display: block; margin: 3px 0 0 18px; }
-/* celular: o nome ocupa a linha inteira (em vermelho) e as etiquetas ficam embaixo */
-@media (max-width: 899px) {
-  .li > .t { flex-wrap: wrap; justify-content: flex-start; align-items: flex-start; row-gap: 6px; }
-  .li > .t > b { flex: 1 1 100%; min-width: 0; color: var(--r); line-height: 1.25; overflow-wrap: anywhere; }
-  .li > .t > span { display: flex; flex-wrap: wrap; gap: 6px; }
-  .li > .sm { margin-top: 6px; }
-  /* menu dentro do cartão: sem caixa extra */
-  .card > details.eq { border: 0; border-radius: 0; padding: 0; margin: 0; }
-  .card > details.eq > summary { padding: 2px 0; }
-}
-
-/* ===== NOVO LAYOUT: menu lateral fixo (computador) e hambúrguer (celular); cabeçalho em uma linha ===== */
-header.hnew{display:flex;align-items:center;gap:12px;flex-wrap:nowrap;padding:6px 14px;margin-bottom:8px}
-header.hnew .logo{height:46px;max-width:none;flex:0 0 auto;min-width:0}
-header.hnew .hdir{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:0;max-width:78%}
-header.hnew .hinfo{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;justify-content:flex-end}
-header.hnew .hsair{margin:0;flex:0 0 auto}
-.heq{display:inline-flex;align-items:center;gap:6px;margin:0;color:#fff;font-size:12px;background:transparent !important;padding:0}
-.heq select,#eqsel{background:rgba(255,255,255,.6) !important;color:#000 !important;border:1px solid rgba(255,255,255,.7)}
-.heq select{width:auto;min-width:120px;margin:0;padding:4px 6px;font-size:13px}
-.heq select option,#eqsel option{color:#000;background:#fff}
-.burger{display:none;background:transparent;border:1px solid rgba(255,255,255,.5);color:#fff;border-radius:8px;font-size:22px;line-height:1;padding:6px 12px;cursor:pointer;flex:0 0 auto}
-.mbk{display:none}
-.nuser{margin-top:auto;padding:10px 12px 6px;border-top:1px solid var(--l);display:flex;flex-direction:column;gap:2px;font-size:12px;color:#666;position:sticky;bottom:0;background:#fff;overflow-wrap:anywhere}
-.nuser .nnome{font-size:14px;color:#222}
-.atalhos{display:flex;gap:8px;flex-wrap:wrap}.atalhos .b{margin:0;width:auto;flex:1 1 200px}
-.shell{display:block}
-.card.cinl{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.cinl .top{flex:0 0 auto;gap:8px}
-.cinl h3{margin:0 !important;flex:1 1 180px;min-width:0}
-.cinl .cacts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex:0 1 auto}
-.cinl .cacts .b{width:auto;margin:0;padding:8px 12px;font-size:14px}
-.cinl .cacts .note,.cinl .cacts p{flex:1 1 100%;margin:0}
-details.hist .hl{padding:6px 0;border-top:1px solid var(--l)}
-details.hist .hlc{margin:2px 0 0 10px;overflow-wrap:anywhere}
-@media (min-width:900px){
-  .app{max-width:1320px !important;width:calc(100% - 40px);padding:12px 16px 16px !important}
-  .shell{flex:1 1 auto;min-height:0;display:flex !important;gap:12px}
-  .shell > nav{flex:0 0 176px;flex-direction:column;overflow-y:auto;margin:0;padding:8px;border-radius:14px;align-self:stretch;gap:4px;background:#fff;border:1px solid var(--l)}
-  .shell > nav button{border:0;border-left:3px solid transparent;border-radius:8px;text-align:left;padding:11px 12px}
-  .shell > nav button.on{background:#fdf0f0;border-left-color:var(--r);color:var(--r)}
-  .shell > nav button:hover{background:#f6f6f6}
-  .main{flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column}
-  .main > .painel{flex:1 1 auto !important;height:auto !important;margin-top:0 !important}
-  header.hnew .logo{height:56px}
-}
-@media (max-width:899px){
-  .burger{display:inline-block}
-  header.hnew{flex-wrap:wrap;gap:8px}
-  header.hnew .logo{height:38px}
-  header.hnew .hdir{max-width:100%;flex:1 1 auto}
-  .shell > nav{position:fixed;left:0;top:0;bottom:0;width:78%;max-width:300px;z-index:60;flex-direction:column;margin:0;border-radius:0 14px 14px 0;padding:14px 8px;overflow-y:auto;transform:translateX(-105%);transition:transform .3s cubic-bezier(.22,.8,.3,1);will-change:transform;box-shadow:0 0 30px rgba(0,0,0,.4);background:#fff}
-  .shell > nav.open{transform:none}
-  .shell > nav button{border:0;border-left:3px solid transparent;text-align:left;padding:14px 12px;border-radius:8px}
-  .shell > nav button.on{background:#fdf0f0;border-left-color:var(--r);color:var(--r)}
-  .mbk{display:block;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:55;opacity:0;pointer-events:none;transition:opacity .3s ease}
-  .mbk.on{opacity:1;pointer-events:auto}
-  .shell > nav{position:fixed}
-}
-/* ===== Simulado SDAI ===== */
-.sdgrupo { border-left: 3px solid var(--warn, #d97706); }
-.sdgadd { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
-.sdg { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 0 8px; }
-.sdg > * { grid-column: span 12; min-width: 0; }
-.sdg > .s1 { grid-column: span 2; }
-.sdg > .s2 { grid-column: span 4; }
-.sdg > .s3 { grid-column: span 6; }
-.sdg > .s4 { grid-column: span 8; }
-.sdg > .sq { grid-column: span 3; }
-.sdg label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; padding-left: 0; padding-right: 0; }
-.sdg input, .sdg select { padding: 9px 7px; }
-.sdl .sdg input { font-size: 14px; }
-.sdl { padding: 8px 10px; margin: 8px 0; }
-.sdl > .t { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.sdfotos { border-top: 1px dashed var(--l); margin-top: 12px; padding-top: 10px; }
-.sdthumbs { display: flex; flex-wrap: wrap; gap: 12px 10px; margin: 8px 0 2px; }
-.sdf { position: relative; width: 104px; }
-.sdf img, .sdf .sdph { display: block; width: 104px; height: 78px; object-fit: cover; border-radius: 8px; border: 1px solid var(--l); background: #f4f1f1; }
-.sdf .sdph { font-size: 11px; color: var(--d); text-align: center; line-height: 78px; }
-.sdf select { padding: 3px 4px; font-size: 12px; min-height: 0; margin-top: 2px; width: 100%; }
-.sdf input:not([type]) { padding: 3px 4px; font-size: 12px; min-height: 0; margin-top: 2px; width: 100%; }
-.sdf input[type="time"] { padding: 3px 4px; font-size: 12px; min-height: 0; margin-top: 4px; text-align: center; }
-.sdf .b { position: absolute; top: -8px; right: -8px; margin: 0; padding: 0; width: 26px; height: 26px; border-radius: 50%; font-size: 16px; line-height: 1; }
-label.sdcam { display: inline-block; }
-.sdq { display: flex; gap: 10px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--l); padding: 7px 0; font-size: 13.5px; }
-.sdq select { width: 84px; flex: none; padding: 7px 6px; }
-
-.pg{font-style:normal;font-size:10px;font-weight:700;padding:1px 6px;border-radius:9px;background:#e5e7eb;color:#374151;margin-left:6px;white-space:nowrap}
-.pg.ok{background:#d1fae5;color:#065f46}.pg.warn{background:#fef3c7;color:#92400e}.pg.red{background:#fee2e2;color:#991b1b}
-.bnav{display:none}
-.fab{position:fixed;right:16px;bottom:78px;height:50px;padding:0 20px;border-radius:25px;background:var(--p,#1d4ed8);color:#fff;border:0;font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.35);z-index:40;cursor:pointer;margin:0}
-.fabp{position:fixed;right:12px;bottom:146px;background:#fff;border:1px solid #ccc;border-radius:12px;padding:10px;z-index:41;max-width:86vw;max-height:55vh;overflow:auto;box-shadow:0 4px 18px rgba(0,0,0,.3)}
-.fabp .b{display:block;margin:6px 0;text-align:left}
-.sdlb{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:99;display:flex;flex-direction:column;align-items:center;justify-content:center}
-.sdlb img{max-width:96vw;max-height:80vh;object-fit:contain}.sdlb .lbb{display:flex;gap:10px;margin-top:12px}
-.sdf img{cursor:zoom-in}
-.sdass{display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--l)}.sdassimg{width:150px;height:56px;display:flex;align-items:center;justify-content:center;background:#fff;border:1px solid var(--l);border-radius:6px}.sdassimg img{max-width:146px;max-height:52px}.sdass .sdcam{margin:4px 4px 0 0}
-.sddev{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0 4px}.sddev img,.sddev .sdph{width:64px;height:48px;object-fit:cover;border-radius:6px;border:1px solid var(--l);font-size:10px;line-height:48px;text-align:center;color:var(--d)}.sddev .sdcam{margin:0}.sddev .sdf1{display:inline-flex;align-items:center;gap:2px}.sddev .sdf1 .b.s{padding:2px 8px;min-height:0}
-.sdtopo .top{flex-wrap:wrap;gap:6px}.sdtopo h3{margin:4px 0 0;font-size:16px}
-.sdbar{display:flex;gap:8px;margin:6px 0}.sdbar input{flex:1}
-.b.on{background:#1d4ed8;color:#fff}
-@media(max-width:800px){.bnav{display:flex;position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #ccc;z-index:45;overflow-x:auto}.bnav button{flex:1 0 auto;min-width:62px;border:0;background:none;padding:6px 4px;font-size:11px;display:flex;flex-direction:column;align-items:center;gap:2px}.bnav button.on{background:#e0e7ff;font-weight:700}.bnav .ic{font-size:18px}.bnav .pg{margin:0}.painel{padding-bottom:90px}}
-@media(min-width:801px){.fab{bottom:20px}.fabp{bottom:90px}}
-
-
-
-
-.seg{display:flex;gap:6px}.seg button{flex:1;min-height:46px;font-size:15px;font-weight:700;border-radius:10px;border:2px solid #cbd5e1;background:#f8fafc;color:#111;cursor:pointer}.seg button.on{background:#1d4ed8;color:#fff;border-color:#1d4ed8}.seg button.on.good{background:#15803d;border-color:#15803d}.seg button.on.bad{background:#b91c1c;border-color:#b91c1c}
-@media(min-width:900px){.shell > nav{flex:0 0 250px !important;overflow-x:hidden}.shell > nav button{white-space:nowrap}}summary.sp{position:relative}.vis{position:absolute;right:12px;top:50%;transform:translateY(-50%);color:#15803d;font-weight:700;font-size:17px}summary:has(.vis){padding-right:38px}
-.sdhl{font-size:11px;color:var(--d);margin:4px 0 0}.sdhn{margin:8px 0 4px}.sdhn input{max-width:140px}.sdhn .sm{display:block;margin-top:2px}
-</style>
+    <link rel="preload" href="vendor/archivo-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="estilo.css?v=2026122803" />
   </head>
   <body>
     <div id="app" class="app"></div>
@@ -1764,15 +1078,15 @@ label.sdcam { display: inline-block; }
    7. TELAS
    ================================================================== */
       function vLogin() {
-        return `<div class="card login"><img src="logo-branca.png" alt="Controller BMS" onerror="this.style.display='none'">
-  <h3>Diário de Visitas Técnicas</h3><label>E-mail</label><input id="lemail" type="email" autocomplete="username">
+        return `<div class="entrada"><div class="entrada-foto"></div><div class="card login"><img class="marca" src="logo.png" alt="Controller BMS">
+  <label>E-mail</label><input id="lemail" type="email" autocomplete="username">
   <label>Senha</label><input id="lsenha" type="password" autocomplete="current-password">
   <button class="b" data-a="login" style="width:100%">Entrar</button><button class="b o s" data-a="resetpw">Esqueci a senha</button>
-  <div class="err" id="lerr">${esc(S.aviso || "")}</div></div>`;
+  <div class="err" id="lerr">${esc(S.aviso || "")}</div></div></div>`;
       }
       function vHeaderNovo() {
         const eqs = false ? `<label class="heq">Equipe<select id="eqsel"><option value="">Todas</option>${S.eq.map((e) => `<option value="${esc(e.id)}"${e.id === S.eqSel ? " selected" : ""}>${esc(e.nome)}</option>`).join("")}</select></label>` : "";
-        return `<header class="hnew"><button class="burger" data-a="menuT" aria-label="Menu">&#9776;</button><img src="logo-branca.png" class="logo" alt="Controller BMS" onerror="this.style.display='none'">
+        return `<header class="hnew"><button class="burger" data-a="menuT" aria-label="Menu">&#9776;</button><img src="logo-branca.png" class="logo" alt="Controller BMS" onerror="this.style.display='none'"><h1 class="tela">Simulado SDAI</h1>
   <div class="hdir">${DB.mode === "firebase" ? '<button class="b o s hsair" data-a="logout">Sair</button>' : '<span class="chip warn">modo local</span>'}
   <div class="hinfo"><span id="savestat" class="chip ok">${saveLabel()}</span>${eqs}</div></div></header>`;
       }
@@ -1793,17 +1107,17 @@ label.sdcam { display: inline-block; }
 
       // primeiro acesso: a pessoa troca a senha que o administrador definiu
       function vTrocaSenha() {
-        return `<div class="card login"><img src="logo-branca.png" alt="Controller BMS" onerror="this.style.display='none'"><h3>Crie sua senha</h3>
+        return `<div class="entrada"><div class="entrada-foto"></div><div class="card login"><img class="marca" src="logo.png" alt="Controller BMS"><h3>Crie sua senha</h3>
   <p class="sm">Este é o seu primeiro acesso. Por segurança, troque a senha que recebeu por uma só sua </p><p class="sm"><b>${esc(POLITICA_SENHA)}</b></p>
   <label>Senha atual (a que você recebeu)</label><input id="tsatual" type="password" autocomplete="current-password">
   <label>Nova senha</label><input id="tsnova" type="password" autocomplete="new-password">
   <label>Repita a nova senha</label><input id="tsnova2" type="password" autocomplete="new-password">
   <button class="b" data-a="trocaSenha" style="width:100%">Salvar e entrar</button>${S.trocaVol ? '<button class="b o s" data-a="cancelaTroca">Cancelar</button>' : ""}<button class="b o s" data-a="logout">Sair</button>
-  <div class="err" id="tserr">${esc(S.trocaErro || "")}</div></div>`;
+  <div class="err" id="tserr">${esc(S.trocaErro || "")}</div></div></div>`;
       }
       function vSemAcesso() {
-        return `<div class="card login"><img src="logo-branca.png" alt="Controller BMS" onerror="this.style.display='none'"><h3>Sem acesso</h3><p>${esc(S.semAcesso)}</p>
-  ${DB.mode === "firebase" ? '<button class="b" data-a="logout" style="width:100%">Sair</button>' : ""}</div>`;
+        return `<div class="entrada"><div class="entrada-foto"></div><div class="card login"><img class="marca" src="logo.png" alt="Controller BMS"><h3>Sem acesso</h3><p>${esc(S.semAcesso)}</p>
+  ${DB.mode === "firebase" ? '<button class="b" data-a="logout" style="width:100%">Sair</button>' : ""}</div></div>`;
       }
       function vEquipeSel() {
         return "";
@@ -1993,7 +1307,7 @@ label.sdcam { display: inline-block; }
         if (exc) {
           const meu = exc.status === "em_uso" && exc.usadaPorId === S.user.uid;
           topo =
-            `<div class="note" style="background:#fff6e0">Acesso temporário: este cliente é da <b>${esc(eqNome(exc.equipeDonaId))}</b>, não da sua equipe. Exceção aberta por ${esc(exc.criadaPorNome)} (${esc(eqNome(exc.equipeDonaId))}), válida em ${bd(exc.data)}.</div>` +
+            `<div class="note">Acesso temporário: este cliente é da <b>${esc(eqNome(exc.equipeDonaId))}</b>, não da sua equipe. Exceção aberta por ${esc(exc.criadaPorNome)} (${esc(eqNome(exc.equipeDonaId))}), válida em ${bd(exc.data)}.</div>` +
             (exc.status === "aguardando" && autValida(exc)
               ? '<button class="b" data-a="nvExc" data-tipo="preventiva">Nova visita preventiva</button><button class="b o" data-a="nvExc" data-tipo="corretiva">Nova visita corretiva</button><p class="sm">Só uma visita pode ser feita com esta autorização.</p>'
               : meu
@@ -2244,7 +1558,7 @@ label.sdcam { display: inline-block; }
           edita = podeEditarVisita(v);
         let h = `<div class="card"><div class="top"><button class="b o s" data-a="goHome" style="margin:0">Início</button><span class="chip ${prev ? "ok" : "red"}">${prev ? "Preventiva" : "Corretiva"}</span></div>
   <h3 style="margin-top:8px">${esc(c.unidade)}</h3>${v.status === "encerrada" && edita ? '<div class="note">Visita encerrada. Se alterar algo, gere o Word de novo para atualizar o relatório.</div>' : ""}
-  ${v.excecao ? `<div class="note" style="background:#fff6e0">Visita em exceção: cliente da ${esc(eqNome(v.equipeId))}. O relatório sai com o nome da ${esc(eqNome(v.equipeAutorId))}.</div>` : ""}${edita ? "" : `<div class="note">Visita de ${esc(v.autorNome || v.tecnicos || "outro usuário")}. Você pode ver e baixar o Word, mas não alterar.</div>${v.snap ? '<button class="b" data-a="dlAtual">Baixar Word</button>' : ""}`}</div>`;
+  ${v.excecao ? `<div class="note">Visita em exceção: cliente da ${esc(eqNome(v.equipeId))}. O relatório sai com o nome da ${esc(eqNome(v.equipeAutorId))}.</div>` : ""}${edita ? "" : `<div class="note">Visita de ${esc(v.autorNome || v.tecnicos || "outro usuário")}. Você pode ver e baixar o Word, mas não alterar.</div>${v.snap ? '<button class="b" data-a="dlAtual">Baixar Word</button>' : ""}`}</div>`;
         let b = `<div class="card"><div class="g">${fIn("visit.data", "Data", { type: "date" })}${fIn("visit.tecnicos", "Técnicos", { list: "dlTec" })}${fIn("visit.ini", "Início", { type: "time" })}${fIn("visit.fim", "Término", { type: "time" })}${fIn("visit.numero", "Nº do relatório")}${fIn("visit.hora", "Hora (cabeçalho)", { type: "time" })}${fIn("visit.custo", "Custo (R$)")}</div>
   ${fSel(
     "visit.corr",
@@ -3536,6 +2850,11 @@ label.sdcam { display: inline-block; }
           `<div class="shell">` + vNav() +
           `<div class="main"><main class="painel" data-tela="${S.view === "home" ? "home" : "visita"}">` + VIEWS[S.view]() + "</main></div></div>" +
           `<datalist id="dlStatus">${STATUS_ITEM.map((x) => `<option value="${esc(x)}">`).join("")}</datalist><datalist id="dlTec">${nomes.map((x) => `<option value="${esc(x)}">`).join("")}</datalist>`;
+        // celular: a barra de abas rola para o lado; deixa a aba aberta à vista
+        for (const t of document.querySelectorAll(".tabs, .bnav")) {
+          const on = t.scrollWidth > t.clientWidth && t.querySelector(".on");
+          if (on) t.scrollLeft = on.getBoundingClientRect().left - t.getBoundingClientRect().left - (t.clientWidth - on.offsetWidth) / 2;
+        }
         if (keep) {
           window.scrollTo(0, y);
           const np = document.querySelector(".painel");
@@ -8020,8 +7339,8 @@ label.sdcam { display: inline-block; }
           b = S.sdB;
         const edita = sdPodeEditar(e),
           aberto = e.status !== "encerrado";
-        return `<div class="card sdtopo"><div class="top"><a class="b o s" href="index.html" style="margin:0;text-decoration:none" onclick="return sdSai()">Cancelar e voltar ao diário</a><span><span class="chip ${aberto ? "warn" : "ok"}">${aberto ? "Em andamento" : "Encerrado"}</span></span></div>
-  ${navigator.onLine === false ? '<div class="note" style="flex:1 1 100%">Sem internet: o que você preencher fica salvo no aparelho e é enviado quando a conexão voltar. Gerar o Word e encerrar precisam de internet.</div>' : ""}<h3 class="rd">${esc(c.unidade)}</h3><div class="sm">${esc(e.mp || "sem MP")} · simulado de ${bd(e.data)} · ensaio anterior: ${bd(e.ant.data) || "—"}</div>
+        return `<div class="card cinl sdtopo"><a class="b volta s" href="index.html" onclick="return sdSai()">Cancelar e voltar ao diário</a>
+  ${navigator.onLine === false ? '<div class="note" style="flex:1 1 100%">Sem internet: o que você preencher fica salvo no aparelho e é enviado quando a conexão voltar. Gerar o Word e encerrar precisam de internet.</div>' : ""}<h3>${esc(c.unidade)}</h3><span class="chip ${aberto ? "warn" : "ok"}">${aberto ? "Em andamento" : "Encerrado"}</span><div class="sm" style="flex:1 1 100%">${esc(e.mp || "sem MP")}, simulado de ${bd(e.data)}, ensaio anterior: ${bd(e.ant.data) || "—"}</div>
   ${!edita ? `<div class="note">Simulado de ${esc(e.autorNome || "outro usuário")}. Você pode ver e baixar o Word, mas não alterar.</div>` : !aberto ? '<div class="note">Simulado encerrado. Para alterar, toque em "Reabrir" na tela Início.</div>' : ""}${b ? "" : '<div class="note">Este cliente está sem o documento-base. Use "Realizar simulado" no diário e anexe o Word.</div>'}</div>`;
       }
       function sdSecs() {
@@ -8072,7 +7391,18 @@ label.sdcam { display: inline-block; }
           dl("dlSdTag", [...sdDic().values()].map((r) => r[5]))
         );
       };
-      const SD_ICO = { sini: "🏠", smed: "📏", spont: "📍", schk: "✅", spress: "💨", sac: "🚫", snc: "⚠️" };
+      // ícones da barra do celular: traço único, na cor do texto
+      const SD_ICO = Object.fromEntries(
+        Object.entries({
+          sini: '<path d="M4 11 12 4l8 7v8.5h-5.5V14h-5v5.5H4z"/>',
+          smed: '<path d="M4 17a8 8 0 1 1 16 0"/><path d="m12 17 4-5"/><path d="M4 17h2M18 17h2M12 9V7"/>',
+          spont: '<path d="M12 21s6.5-6 6.5-11a6.5 6.5 0 0 0-13 0c0 5 6.5 11 6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
+          schk: '<path d="m4 7 1.8 1.8L9 5.5M4 16l1.8 1.8L9 14.500M12.500 7.500H20M12.500 16.500H20"/>',
+          spress: '<path d="M3 9h10.500a2.500 2.500 0 1 0-2.400-3.200M3 13h15a2.700 2.700 0 1 1-2.600 3.500M3 17h7.500a2 2 0 1 1-1.900 2.600"/>',
+          sac: '<rect x="5" y="11" width="14" height="9" rx="1.500"/><path d="M8.500 11V8a3.500 3.500 0 0 1 7 0v3"/>',
+          snc: '<path d="M12 4 2.800 19.500h18.400z"/><path d="M12 10v4.500M12 17v.3"/>',
+        }).map(([k, p]) => [k, `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`]),
+      );
       const SD_GRP = { smed: "med", spont: "pont", schk: "chk", spress: "press", sac: "ac", snc: "nc" };
       function sdProg() {
         const e = S.sd,
@@ -8411,7 +7741,7 @@ label.sdcam { display: inline-block; }
           return topo(
             `<p><b>${esc(S.sdCli.unidade)}</b>${S.sdB && S.sdB.mp ? " · " + esc(S.sdB.mp) : ""}</p>` +
               sdFormNovo() +
-              `<a class="b o" href="index.html" style="display:block;text-align:center;text-decoration:none;margin-top:8px">Voltar ao diário</a>`,
+              `<a class="b o" href="index.html" style="text-decoration:none;margin-top:8px">Voltar ao diário</a>`,
           );
         return topo('<p class="center">Carregando…</p>');
       }

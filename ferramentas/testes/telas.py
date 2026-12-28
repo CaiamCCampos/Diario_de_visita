@@ -215,7 +215,7 @@ def diario(nav):
     print("Diário: Início e cliente")
     t = pg.inner_text(".painel")
     ok("pendência de cliente arquivado não aparece no Início", "Do arquivado" not in t and "Arquivado" not in t)
-    ok("minhas pendências", re.search(r"Minhas pendências \((\d+)\)", t).group(1), "4")
+    ok("minhas pendências", pg.inner_text('.atalhos .b:has-text("Minhas pendências") .n'), "4")
     ok("aberta ontem = 1 dia", pg.evaluate("[idadeD('%s'),idadeTxt('%s')]" % (d(1), d(1))), [1, "aberta há 1 dia"])
     pg.evaluate("openCli('c1','pendencias')"); pg.wait_for_timeout(500)
     ok("a desconsiderada fica fora das abas", re.findall(r"(Pendências|Concluídas) \((\d+)\)", pg.inner_text(".tabs")), [("Pendências", "3"), ("Concluídas", "1")])
@@ -283,12 +283,64 @@ def simulado(nav):
     ok("gera o Word", bool(baixou) and len(docx.Document(SAIDA / "simulado.docx").tables) > 3)
     ok("sem erro de JavaScript", pg.erros, [])
 
+# nada passa da largura da tela e todo texto tem contraste para ler (as duas coisas em celular, tablet e computador)
+MEDE = """() => {
+  const rola = (e) => { for (let p = e.parentElement; p; p = p.parentElement) if (/(auto|scroll|hidden)/.test(getComputedStyle(p).overflowX) && p.tagName !== 'BODY' && p.tagName !== 'HTML') return true; return false; };
+  const vis = (e) => { const r = e.getBoundingClientRect(), c = getComputedStyle(e); return r.width > 0 && r.height > 0 && c.visibility !== 'hidden' && +c.opacity > 0.9; };
+  const cor = (s) => { const m = (s.match(/[\\d.]+/g) || []).map(Number); return m.length < 4 ? [...m.slice(0, 3), 1] : m; };
+  const lum = ([r, g, b]) => { const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  const fundo = (e) => { let pilha = []; for (let p = e; p; p = p.parentElement) { const c = getComputedStyle(p); if (c.backgroundImage !== 'none' && !p.matches('select')) return null; const k = cor(c.backgroundColor); if (k[3] > 0) pilha.push(k); if (k[3] === 1) break; }
+    let b = [255, 255, 255]; for (const k of pilha.reverse()) b = b.map((v, i) => v * (1 - k[3]) + k[i] * k[3]); return b; };
+  const fora = [], fraco = [];
+  if (document.documentElement.scrollWidth > innerWidth + 1) fora.push('página ' + document.documentElement.scrollWidth);
+  for (const e of document.querySelectorAll('#app *')) {
+    if (!vis(e)) continue;
+    const r = e.getBoundingClientRect();
+    if ((r.right > innerWidth + 1 || r.left < -1) && !rola(e) && !e.closest('nav')) fora.push((e.className || e.tagName) + ' ' + Math.round(r.right));
+    if ([...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && !e.disabled) {
+      const b = fundo(e); if (!b) continue;
+      const a = lum(cor(getComputedStyle(e).color)), c = lum(b), k = (Math.max(a, c) + 0.05) / (Math.min(a, c) + 0.05);
+      if (k < 4.5) fraco.push(k.toFixed(1) + ' ' + (e.className || e.tagName) + ' ' + e.textContent.trim().slice(0, 24));
+    }
+  }
+  return [[...new Set(fora)].slice(0, 4), [...new Set(fraco)].slice(0, 4)];
+}"""
+
+def layout(nav):
+    print("Layout: cabe na tela e dá para ler")
+    for nome, larg, alt in (("celular pequeno", 360, 740), ("celular", 390, 844), ("tablet", 820, 1180), ("notebook", 1280, 720), ("tela grande", 1920, 1080)):
+        ruins = []
+        def ve(pg, tela):
+            pg.wait_for_timeout(150)
+            r = pg.evaluate(MEDE)
+            if r[0] or r[1]: ruins.append((tela, *r))
+        pg = abre(nav, "index.html", "diario2:"); pg.set_viewport_size({"width": larg, "height": alt})
+        for v in ["home", "clientes", "catalogo", "relatorios", "usuarios", "simulados", "config", "concluidas"]:
+            pg.evaluate(f"go('{v}')"); ve(pg, v)
+        for a in ["dados", "equip", "visitas", "pendencias", "concluidas", "vistoria", "excecoes"]:
+            pg.evaluate(f"openCli('c1','{a}')"); pg.wait_for_timeout(200); ve(pg, "cliente " + a)
+        pg.evaluate("newVisit('c1','preventiva')"); pg.wait_for_timeout(400); pg.evaluate("S.visit.sis.CFTV=true;render()"); ve(pg, "visita")
+        pg.context.close()
+        pg = abre(nav, "inventario.html?local=1", "inv-local:"); pg.set_viewport_size({"width": larg, "height": alt}); ve(pg, "inventários")
+        pg.evaluate("go('importar')"); ve(pg, "importar")
+        pg.evaluate("abreCliente('c1')"); pg.wait_for_timeout(500)
+        for a in ["CFTV", "senhas", "pendencias", "problemas", "capacidade", "alertas", "catalogo", "legenda"]:
+            pg.evaluate(f"S.aba='{a}';render()"); ve(pg, "inventário " + a)
+        pg.evaluate("S.aba='CFTV';ACOES.novoItem({dataset:{sis:'CFTV'}})"); ve(pg, "novo dispositivo")
+        pg.context.close()
+        pg = abre(nav, "simulado.html?c=c1", "diario2:"); pg.set_viewport_size({"width": larg, "height": alt}); ve(pg, "simulado")
+        pg.evaluate("A.sdZero()"); pg.wait_for_timeout(2000)
+        for v in ["sini", "smed", "spont", "schk", "spress", "sac", "snc"]:
+            pg.evaluate(f"go('{v}')"); ve(pg, "simulado " + v)
+        pg.context.close()
+        ok(f"{nome} ({larg} px)", ruins, [])
+
 srv = subprocess.Popen([sys.executable, "-m", "http.server", str(PORTA), "-d", str(RAIZ)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(0.8)
 try:
     with sync_playwright() as pw:
         nav = pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-        for parte in (inventario, diario, simulado):
+        for parte in (inventario, diario, simulado, layout):
             if len(sys.argv) < 2 or sys.argv[1] == parte.__name__: parte(nav)
         nav.close()
 finally:
