@@ -12,7 +12,7 @@
 // regras de cálculo do sistema: as mesmas do diário e do inventário
 import REGRAS from "../../regras.js";
 
-const VERSAO = "1.3.0";
+const VERSAO = "1.3.1";
 const PROTOCOLO = "2025-06-18";
 const { SEM_REDE, ehVazio, semRede, ativos, ehQuadro } = REGRAS;
 
@@ -179,11 +179,13 @@ const FERRAMENTAS = [
       if (!docs.length) return { cliente: cli.nome, inventario: a.sistema ? `sem o sistema ${a.sistema}` : "sem inventário" };
       const todos = docs.flatMap((d) => d.itens);
       const pend = await pendAbertas(fs, cli);
+      const kp = REGRAS.contaPend(pend);
       return {
         cliente: cli.nome,
         geral: contaStatus(todos),
         por_sistema: Object.fromEntries(docs.map((d) => [d.sistema, contaStatus(d.itens)])),
         pendencias_abertas: pend.length,
+        dispositivos_com_pendencia: kp.dispositivos,
         pendencias_abertas_ha_mais_de_30_dias: pend.filter((p) => dias(p.criada) > 30).length,
         atualizado_em: docs.map((d) => d.atualizadoEm).sort().pop(),
         observacao: "VAZIO não conta como dispositivo. Disponibilidade = (ONLINE + OPERANDO) ÷ (ONLINE + OPERANDO + FALHA + OFFLINE).",

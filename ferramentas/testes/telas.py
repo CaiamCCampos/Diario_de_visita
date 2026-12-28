@@ -145,6 +145,16 @@ def inventario(nav):
     ok("pendência escrita no diário para VAZIO: guardada como desconsiderada", [pends()["a2"]["aberta"], pends()["a2"]["desconsiderada"]], [False, True])
     status("CFTV-0017", "ONLINE")
     ok("dispositivo deixou de ser VAZIO: a do diário volta", [pends()["a2"]["aberta"], pends()["a2"]["desconsiderada"], pends()["a2"]["dispStatus"]], [True, False, "ONLINE"])
+    pg.evaluate("""(async()=>{const b={clienteId:'c1',equipeId:'eq1',criadaPorId:'x',aberta:true,dispId:'CFTV-0015',dispSis:'CFTV',dispTag:'CAM 15',titulo:'CAM 15',tipoId:'',historico:[{ts:1}]};
+      await DB.set('pendencias','d1',{...b,id:'d1',criada:'2026-12-01',origem:'inventário',problema:'Dispositivo OFFLINE no inventário (NVR 1 canal 5)',acoes:[],diag:'',causa:'defeito'});
+      await DB.set('pendencias','d2',{...b,id:'d2',criada:'2026-12-20',problema:'Sem imagem',acoes:['Teste'],diag:'antena',causa:'radio'})})()"""); pg.wait_for_timeout(300)
+    pg.click('[data-aba="pendencias"]'); pg.wait_for_timeout(200)
+    k = kpis(pg)
+    ok("repetida: 4 pendências em 3 dispositivos (a sem dispositivo à parte)", [k["em aberto"], k["dispositivos com pendência"], "Pendências para arrumar" in pg.inner_text(".aux")], ["5", "3", True])
+    pg.click('[data-a="arrumaPend"]'); pg.wait_for_timeout(500)
+    p_ = pends()
+    ok("arrumar: fica a escrita pelo técnico, sai a automática", ["d1" in p_, p_["d2"]["causa"], p_["d2"]["diag"], p_["d2"]["criada"], p_["d2"]["aberta"]], [False, "radio", "antena", "2026-12-01", True])
+    pg.evaluate("DB.del('pendencias','d2')"); pg.wait_for_timeout(200)
     pg.click('[data-aba="problemas"]')
     ok("dispositivo em dois problemas conta uma vez", kpis(pg)["dispositivos afetados"], "2")  # QD A e CAM 13
     pg.click('[data-a="probEdita"][data-id="p1"]'); pg.select_option("#np_status", "resolvido"); pg.click('[data-a="probSalva"]'); pg.wait_for_timeout(500)
@@ -250,6 +260,34 @@ def diario(nav):
     import docx
     dx = docx.Document(SAIDA / "visita.docx"); tx = " ".join(c.text for t_ in dx.tables for l in t_.rows for c in l.cells)
     ok("Word: visita que passa da meia-noite", "Minutos): 03:30" in tx)
+    print("Diário: pendência não se perde nem se repete")
+    pg.evaluate("newVisit('c1','corretiva')"); pg.wait_for_timeout(500)
+    item = "titulo:'CAM 15',problema:'Sem imagem',diag:'antena com falha',acoes:['Teste de cabo'],causa:'radio',resolvido:false,dispId:'CFTV-0015',dispSis:'CFTV',dispTag:'CAM 15',dispStatus:'OFFLINE'"
+    pg.evaluate("Object.assign(S.visit.itens[0],{%s});window._at=DB.atualiza;DB.atualiza=()=>new Promise(()=>{});1" % item)  # rede ruim: o inventário nunca responde
+    pg.evaluate("encerrar()"); pg.wait_for_timeout(1500)
+    do15 = lambda: [p for p in pends().values() if p.get("dispId") == "CFTV-0015" and p["aberta"]]
+    ok("rede ruim: a pendência é gravada mesmo sem o inventário responder", [(p["diag"], p["dispAplicado"]) for p in do15()], [("antena com falha", "?")])
+    ok("e o dispositivo ainda não mudou no inventário", inv()["CFTV-0015"]["status"], "ONLINE")
+    pid = do15()[0]["id"]
+    pg.reload(); pg.wait_for_timeout(6500)
+    ok("ao abrir de novo, a situação chega ao inventário sozinha", [inv()["CFTV-0015"]["status"], pends()[pid]["dispAplicado"]], ["OFFLINE", "CFTV-0015|OFFLINE"])
+    # caso Ecolab: a visita guarda o número da pendência, a pendência não existe mais e o inventário abriu a automática
+    pg.evaluate("""(async()=>{await DB.del('pendencias','%s');await DB.set('pendencias','au',{id:'au',clienteId:'c1',equipeId:'eq1',criadaPorId:S.user.uid,aberta:true,origem:'inventário',criada:'2026-12-02',titulo:'CAM 15',problema:'Dispositivo OFFLINE no inventário',acoes:[],diag:'',causa:'defeito',problemaId:'p1',problemaNome:'Fibra 01',dispId:'CFTV-0015',dispSis:'CFTV',dispTag:'CAM 15',dispStatus:'OFFLINE',dispAplicado:'CFTV-0015|OFFLINE',historico:[]});
+      const vs=await DB.list('visitas');const v=vs.find(x=>x.tipo==='corretiva');await openVisit(v.id)})()""" % pid); pg.wait_for_timeout(700)
+    pg.evaluate("encerrar()"); pg.wait_for_timeout(1500)
+    ok("visita encerrada de novo não repete: entra na que o inventário abriu", [(p["id"], p["diag"], p["causa"], p["problemaNome"], p["criada"]) for p in do15()], [("au", "antena com falha", "radio", "Fibra 01", "2026-12-02")])
+    pg.evaluate("DB.muda('pendencias','au',{solucao:'Trocar antena'})"); pg.wait_for_timeout(200)
+    pg.evaluate("encerrar()"); pg.wait_for_timeout(1500)
+    ok("encerrar outra vez não desfaz o que foi escrito na pendência depois", [(p["solucao"], p["diag"]) for p in do15()], [("Trocar antena", "antena com falha")])
+    pg.evaluate("DB.muda('pendencias','au',{aberta:false,concluidaEm:'2026-12-20',historico:[{ts:9,status:'Concluída',por:'Outro'}]})"); pg.wait_for_timeout(200)
+    pg.evaluate("encerrar()"); pg.wait_for_timeout(1500)
+    ok("nem reabre a que outra pessoa concluiu", [do15(), pends()["au"]["concluidaEm"]], [[], "2026-12-20"])
+    # já existe uma escrita: o atendimento novo só acrescenta
+    pg.evaluate("DB.set('pendencias','es',{id:'es',clienteId:'c1',equipeId:'eq1',criadaPorId:'outro',aberta:true,criada:'2026-12-03',titulo:'CAM 16',problema:'Imagem tremida',acoes:['Reaperto'],diag:'suporte solto',causa:'conector',dispId:'CFTV-0016',dispSis:'CFTV',dispTag:'CAM 16',historico:[]})"); pg.wait_for_timeout(200)
+    pg.evaluate("newVisit('c1','corretiva')"); pg.wait_for_timeout(500)
+    pg.evaluate("Object.assign(S.visit.itens[0],{%s})" % item.replace("CAM 15", "CAM 16").replace("CFTV-0015", "CFTV-0016").replace("dispStatus:'OFFLINE'", "dispStatus:''")); pg.evaluate("encerrar()"); pg.wait_for_timeout(1500)
+    es = [p for p in pends().values() if p.get("dispId") == "CFTV-0016" and p["aberta"]]
+    ok("dispositivo com pendência escrita: soma o atendimento, não troca nem repete", [(p["id"], p["diag"], p["acoes"], "antena com falha" in p.get("obs", "")) for p in es], [("es", "suporte solto", ["Reaperto", "Teste de cabo"], True)])
     print("Diário: inventário e problema novo")
     pg.evaluate("openCli('c1','equip')"); pg.wait_for_timeout(500)
     ok("puxar do inventário não conta VAZIO", pg.evaluate("(()=>{const P=planoPuxa(S.cli);return [P.total,P.muda.map(m=>m[1].nome)]})()"), [8, ["Câmeras (6)"]])

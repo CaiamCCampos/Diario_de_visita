@@ -157,3 +157,37 @@ test("gravação parcial: só o que mudou vai para o banco", () => {
   assert.deepEqual(d, { campos: { titulo: "b", velho: undefined }, lista: { historico: [{ ts: 2 }] }, vazio: false });
   assert.equal(R.difDoc(base, { ...base }, ["historico"]).vazio, true);
 });
+
+/* ---- um dispositivo = uma pendência aberta (caso Ecolab, 28/12/2026: 3 câmeras com a automática e a da visita) ---- */
+const auto = (id, disp, o) => ({ id, clienteId: "c", dispId: disp, dispTag: "IPC", aberta: true, origem: "inventário", titulo: "IPC", problema: "Dispositivo OFFLINE no inventário (NVR 02 canal 17) · IP 1", acoes: [], diag: "", causa: "defeito", problemaId: "p", problemaNome: "Defeito", criada: "2026-12-28", ...o });
+const escrita = (id, disp, o) => ({ id, clienteId: "c", dispId: disp, dispTag: "IPC", aberta: true, titulo: "IPC", problema: "Câmera perdeu sua visualização", acoes: ["Teste"], diag: "antena", causa: "radio", criada: "2026-12-28", ...o });
+test("pendência automática: deixa de ser quando alguém escreve nela", () => {
+  assert.equal(R.pendAuto(auto("1", "a")), true);
+  for (const o of [{ acoes: ["x"] }, { diag: "x" }, { solucao: "x" }, { obs: "x" }, { texto: "x" }, { problema: "HD queimado" }, { origem: undefined }]) assert.equal(R.pendAuto(auto("1", "a", o)), false, JSON.stringify(o));
+  assert.equal(R.pendAuto(auto("1", "a", { problema: "Quadro de distribuição sem rede (OFFLINE)." })), true);
+});
+test("não abre a segunda pendência do mesmo dispositivo", () => {
+  const cam = { tipo: "CAMERA", tag: "IPC" }, nvr = { tipo: "NVR", tag: "NVR 01" };
+  assert.equal(R.pendJaAberta([auto("1", "a")], escrita("2", "a"), cam).id, "1");
+  assert.equal(R.pendJaAberta([auto("1", "a"), escrita("3", "a")], escrita("2", "a"), cam).id, "3", "prefere a escrita");
+  assert.equal(R.pendJaAberta([auto("1", "a")], escrita("2", "b"), cam), undefined);
+  assert.equal(R.pendJaAberta([auto("1", "a", { clienteId: "outro" })], escrita("2", "a"), cam), undefined, "o ID se repete entre clientes");
+  assert.equal(R.pendJaAberta([auto("1", "a", { aberta: false })], escrita("2", "a"), cam), undefined);
+  assert.equal(R.pendJaAberta([escrita("2", "a")], escrita("2", "a"), cam), undefined, "ela mesma não conta");
+  assert.equal(R.pendJaAberta([escrita("1", "a", { problema: "HD queimado" })], escrita("2", "a", { problema: "Sem gravação" }), nvr), undefined, "NVR: problemas diferentes");
+  assert.equal(R.pendJaAberta([escrita("1", "a", { problema: "HD queimado" })], escrita("2", "a", { problema: "hd  QUEIMADO" }), nvr).id, "1");
+  assert.equal(R.pendJaAberta([auto("1", "")], escrita("2", ""), cam), undefined, "sem dispositivo");
+});
+test("repetidas: a escrita fica, a automática sai; duas escritas só são avisadas", () => {
+  const L = [auto("1", "a"), escrita("2", "a"), escrita("3", "b"), escrita("4", "b"), auto("5", "c"), auto("6", "n"), escrita("7", "n", { problema: "HD" }), auto("8", "d"), auto("9", "d", { criada: "2026-12-01" })];
+  const r = Object.fromEntries(R.pendRepetidas(L, (id) => (id === "n" ? { tipo: "NVR" } : { tipo: "CAMERA" })).map((x) => [x.dispId, [x.fica.id, x.sai.map((p) => p.id), x.conferir.map((p) => p.id)]]));
+  assert.deepEqual(r, { a: ["2", ["1"], []], b: ["3", [], ["3", "4"]], d: ["9", ["8"], []] });
+});
+test("juntar não troca o que o técnico escreveu", () => {
+  const f = R.juntaPend(escrita("2", "a"), [auto("1", "a", { criada: "2026-12-20" })]);
+  assert.deepEqual([f.id, f.causa, f.problema, f.diag, f.acoes, f.problemaId, f.criada], ["2", "radio", "Câmera perdeu sua visualização", "antena", ["Teste"], "p", "2026-12-20"]);
+});
+test("pendências × dispositivos", () => {
+  const k = R.contaPend([auto("1", "a"), escrita("2", "a"), escrita("3", "b"), escrita("4", "")]);
+  assert.deepEqual([k.total, k.dispositivos, k.semDisp, k.comMais], [4, 2, 1, [{ id: "a", tag: "IPC", n: 2 }]]);
+});

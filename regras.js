@@ -323,6 +323,60 @@ const REGRAS = (() => {
   const pendConcluida = (p) => !!p && !p.aberta && !p.desconsiderada;
   const diasParaConcluir = (l) => media(l.filter(pendConcluida).map((p) => diasEntre(p.criada, p.concluidaEm)).filter((x) => x !== "" && x >= 0));
 
+  /* ---------------- um dispositivo = uma pendência aberta ----------------
+     Vale para tudo que abre pendência: visita, aba Pendências, inventário, reabrir. Exceção: central, painel, controladora,
+     gravador e servidor podem ter mais de uma, desde que o problema seja diferente (ver variasPendencias). */
+  const cheio = (v) => (Array.isArray(v) ? v.some(cheio) : !!chave(v));
+  // aberta sozinha pelo inventário e em que ninguém escreveu nada ainda: só ela pode ser juntada ou apagada pelo sistema
+  const pendAuto = (p) => !!p && p.origem === "inventário" && !["acoes", "diag", "solucao", "obs", "texto"].some((k) => cheio(p[k])) && (!cheio(p.problema) || /NO INVENTARIO|SEM REDE/.test(chave(p.problema)));
+  const textoPend = (p) => chave(p.problema || p.titulo);
+  const pesoPend = (p) => (p.problemaId ? 8 : 0) + (p.causa && p.causa !== "diag" ? 4 : 0) + (cheio(p.acoes) || cheio(p.diag) || cheio(p.solucao) ? 2 : 0) + (p.historico || []).length / 100;
+  const melhorPend = (l) => l.slice().sort((a, b) => pesoPend(b) - pesoPend(a) || String(a.criada || "").localeCompare(String(b.criada || "")))[0];
+  // a pendência já aberta que cobre a "nova" (undefined = pode abrir). disp = o dispositivo no inventário (tipo e tag)
+  const pendJaAberta = (pends, nova, disp) => {
+    if (!nova || !nova.dispId) return undefined;
+    const varias = variasPendencias(disp || { tag: nova.dispTag });
+    const l = (pends || []).filter((x) => pendAberta(x) && x.id !== nova.id && x.dispId === nova.dispId && (!x.clienteId || !nova.clienteId || x.clienteId === nova.clienteId) && (!varias || textoPend(x) === textoPend(nova)));
+    return l.find((x) => !pendAuto(x)) || l[0];
+  };
+  /* dispositivos com pendência repetida (pends de UM cliente; itemDe = id → dispositivo):
+     fica = a que continua, sai = automáticas que podem ser juntadas nela, conferir = duas ou mais escritas por técnico (só uma pessoa decide) */
+  const pendRepetidas = (pends, itemDe = () => null) => {
+    const por = new Map();
+    (pends || []).filter((p) => pendAberta(p) && p.dispId).forEach((p) => (por.get(p.dispId) || por.set(p.dispId, []).get(p.dispId)).push(p));
+    const r = [];
+    for (const [dispId, l] of por) {
+      if (l.length < 2) continue;
+      const autos = l.filter(pendAuto),
+        esc = l.filter((p) => !pendAuto(p));
+      if (variasPendencias(itemDe(dispId) || { tag: l[0].dispTag })) {
+        if (autos.length > 1) r.push({ dispId, fica: melhorPend(autos), sai: autos.filter((p) => p !== melhorPend(autos)), conferir: [] });
+        continue;
+      }
+      const fica = melhorPend(esc.length ? esc : autos);
+      r.push({ dispId, fica, sai: autos.filter((p) => p !== fica), conferir: esc.length > 1 ? esc : [] });
+    }
+    return r;
+  };
+  // junta as repetidas na que fica: completa o que estava em branco, soma as ações e vale a data mais antiga
+  const juntaPend = (fica, sai) => {
+    const f = { ...fica };
+    for (const x of sai) {
+      if ((!f.causa || f.causa === "diag") && x.causa && x.causa !== "diag") f.causa = x.causa;
+      if (!f.problemaId && x.problemaId) Object.assign(f, { problemaId: x.problemaId, problemaNome: x.problemaNome });
+      ["problema", "diag", "solucao", "obs", "texto"].forEach((k) => !cheio(f[k]) && cheio(x[k]) && (f[k] = x[k]));
+      if (cheio(x.acoes)) f.acoes = [...new Set([...(f.acoes || []), ...x.acoes])];
+      if (x.criada && String(x.criada) < String(f.criada || "9")) f.criada = x.criada;
+    }
+    return f;
+  };
+  // pendências × dispositivos: o total conta registros; dispositivos conta cada um uma vez
+  const contaPend = (abertas) => {
+    const n = new Map();
+    abertas.filter((p) => p.dispId).forEach((p) => n.set(p.dispId, [...(n.get(p.dispId) || []), p]));
+    return { total: abertas.length, dispositivos: n.size, semDisp: abertas.filter((p) => !p.dispId).length, comMais: [...n].filter(([, l]) => l.length > 1).map(([id, l]) => ({ id, tag: l[0].dispTag || "", n: l.length })) };
+  };
+
   /* ---------------- causas de falha (lista fixa) ---------------- */
   const CAUSAS = [
     ["diag", "—", "A diagnosticar", ""],
@@ -365,6 +419,7 @@ const REGRAS = (() => {
     todosItens, posicoesDoQuadro, ligadosAo, quadroDoItem, ocupaCanal, canaisDoNvr,
     sugereUnid, posicoes, capacidade, ajustaEmUso, acompanhaUso, totalNvr,
     idsVazios, pendVale, pendAberta, pendConcluida, diasParaConcluir,
+    pendAuto, pendJaAberta, pendRepetidas, juntaPend, contaPend,
     CAUSAS, causaDe, SIS_CAT, sisCat, sisInv,
   };
 })();

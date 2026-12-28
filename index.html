@@ -14,7 +14,7 @@
     <link rel="icon" type="image/png" href="icon-192.png" />
     <script src="vendor/docx-8.5.0.umd.js"></script>
     <script src="config.js"></script>
-    <script src="regras.js?v=2026122802"></script>
+    <script src="regras.js?v=2026122901"></script>
     <link rel="preload" href="vendor/archivo-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="estilo.css?v=2026122804" />
   </head>
@@ -561,17 +561,23 @@
         showSave();
         const chave = col + "/" + id;
         const prep = (filaPrep[chave] || Promise.resolve())
-          .then(() => (col === "catalogo" ? juntaCatalogo(data) : col === "pendencias" ? aplicaDisp(data) : data))
+          .then(() => (col === "catalogo" ? juntaCatalogo(data) : data))
           .then((d) => {
+            /* a pendência é gravada PRIMEIRO (vale até sem internet); a situação do dispositivo vai para o inventário depois, porque
+               depende de rede. "?" = ainda não chegou ao inventário: retomaDisp tenta de novo quando o sistema abre ou a rede volta */
+            const falta = col === "pendencias" && faltaDisp(d);
+            if (falta) d.dispAplicado = "?";
+            const leva = falta ? d : null;
             if (!dono || !dono.base) {
               if (dono) dono.base = clone(d);
-              return { ack: DB.set(col, id, d) };
+              return { ack: DB.set(col, id, d), leva };
             }
             const base = dono.base,
               dif = REGRAS.difDoc(base, clone(d), ["historico"]);
-            if (dif.vazio) return { ack: null };
+            if (dif.vazio) return { ack: null, leva };
             dono.base = clone(d);
             return {
+              leva,
               ack: DB.muda(col, id, dif.campos, dif.lista).catch((e) => {
                 dono.base = base; // não gravou: a próxima gravação manda de novo o que mudou
                 throw e.code === "not-found" ? new Error("este registro foi excluído em outro lugar") : e;
@@ -582,7 +588,7 @@
         filaPrep[chave] = livre;
         livre.then(() => filaPrep[chave] === livre && delete filaPrep[chave]);
         const p = prep
-          .then((x) => x.ack)
+          .then((x) => Promise.all([x.ack, x.leva && levaDisp(x.leva, dono)]))
           .catch((e) => {
             console.error(e);
             toast("Erro ao salvar: " + (e.code || e.message));
@@ -1118,6 +1124,7 @@
             mergeRasc();
           }),
         ];
+        setTimeout(retomaDisp, 5000);
         if (S.me.equipeId)
           unsubs.push(
             // visitas em exceção feitas pela minha equipe em cliente de outra, e autorizações para a minha equipe
@@ -1809,10 +1816,43 @@
       const dispEmCurso = new Map();
       let filaInv = Promise.resolve(); // uma gravação de inventário por vez (várias pendências podem mexer no mesmo documento)
       const naFila = (fn) => (filaInv = filaInv.then(fn, fn));
-      async function aplicaDisp(p) {
-        if (!p || !p.dispId || !p.dispStatus || !p.dispSis || !p.clienteId) return p;
-        const chave = `${p.dispId}|${p.dispStatus}`;
-        if (p.dispAplicado === chave) return p;
+      const chaveDisp = (p) => `${p.dispId}|${p.dispStatus}`;
+      const faltaDisp = (p) => !!(p && p.dispId && p.dispStatus && p.dispSis && p.clienteId) && p.dispAplicado !== chaveDisp(p);
+      // leva a situação ao inventário e anota na pendência que chegou lá
+      async function levaDisp(p, dono, ate) {
+        const chave = chaveDisp(p);
+        await aplicaDisp(p, ate);
+        if (p.dispAplicado !== chave) return false;
+        if (dono && dono.base && chaveDisp(dono.base) === chave) dono.base.dispAplicado = chave;
+        await DB.muda("pendencias", p.id, { dispAplicado: chave });
+        return true;
+      }
+      // situações que ficaram sem chegar ao inventário (rede caiu, página fechada): tenta de novo ao abrir o sistema e quando a internet volta
+      let retomando = false;
+      async function retomaDisp() {
+        if (retomando || !S.ready || !S.me || !navigator.onLine) return;
+        retomando = true;
+        try {
+          for (const p of await DB.list("pendencias", filtro({ dispAplicado: "?" }))) {
+            if (!faltaDisp(p)) continue;
+            const h = (p.historico || []).map((x) => +x.ts || 0);
+            await levaDisp(p, null, Math.max(0, ...h)).catch((e) => console.warn("situação do dispositivo", p.id, e.code || e.message));
+          }
+        } catch (e) {
+          console.warn("situações pendentes", e.code || e.message);
+        } finally {
+          retomando = false;
+        }
+      }
+      window.addEventListener("online", () => setTimeout(retomaDisp, 3000));
+      const msDe = (s) => {
+        const m = String(s || "").match(/^(\d\d)\/(\d\d)\/(\d{4}) (\d\d):(\d\d)/); // "28/12/2026 17:57"
+        return m ? new Date(+m[3], m[2] - 1, +m[1], +m[4], +m[5]).getTime() : 0;
+      };
+      // ate = hora da última alteração da pendência: se o dispositivo foi alterado no inventário DEPOIS disso, vale o que está lá
+      async function aplicaDisp(p, ate) {
+        if (!faltaDisp(p)) return p;
+        const chave = chaveDisp(p);
         const k = p.id + "|" + chave;
         if (dispEmCurso.has(k)) {
           if (await dispEmCurso.get(k)) p.dispAplicado = chave;
@@ -1829,6 +1869,7 @@
               const it = (doc.itens || []).find((x) => x.id === p.dispId);
               achou = !!it;
               if (!it || it.status === p.dispStatus) return false; // não achou ou já está assim: nada a gravar
+              if (ate && msDe(it.alteradoEm) > ate + 60000) return false; // tentativa atrasada: o inventário já foi atualizado depois
               const d = new Date(),
                 quando = `${bd(hoje())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
               antes = it.status || "";
@@ -1854,7 +1895,7 @@
         } catch (e) {
           console.warn(e);
           fim(false);
-          toast("A pendência foi salva, mas não consegui atualizar o inventário: " + (e.code === "permission-denied" ? "sem permissão" : e.code || e.message));
+          toast("A pendência foi salva. A situação do dispositivo ainda não chegou ao inventário (" + (e.code === "permission-denied" ? "sem permissão" : e.code === "unavailable" || !navigator.onLine ? "sem internet: vou tentar de novo sozinho" : e.code || e.message) + ")");
         } finally {
           dispEmCurso.delete(k);
         }
@@ -3601,7 +3642,8 @@
           // um dispositivo = uma pendência aberta (do MESMO cliente: os IDs do inventário se repetem entre clientes, ex.: CFTV-0028)
           const meuId = val(b + ".id") || val(b + ".pendId") || "";
           const outra = d && [...(S.pendAbertas || []), ...(S.pc || []), ...((S.visit && S.visit.pend) || [])].find((p) => REGRAS.pendAberta(p) && p.dispId === d.id && p.id !== meuId && (!p.clienteId || !cliP || p.clienteId === cliP.id));
-          if (outra) {
+          if (outra && b.startsWith("visit.") && REGRAS.pendAuto(outra)) toast(`${d.tag || d.id} já tem pendência aberta pelo inventário: este atendimento vai entrar nela, sem abrir outra.`);
+          else if (outra) {
             // central, painel, controladora, NVR/DVR e servidor podem ter vários problemas diferentes ao mesmo tempo (ex.: laços de uma central)
             const multiplo = REGRAS.variasPendencias(d);
             if (!multiplo || !confirm(`${d.tag || d.id} já tem pendência aberta ("${outra.titulo || "sem título"}").\n\nÉ um problema DIFERENTE neste equipamento? OK para abrir outra pendência; Cancelar para usar a que já existe.`)) {
@@ -3963,6 +4005,40 @@
         p.historico.push(e);
       };
 
+      /* põe o atendimento da visita (it) na pendência p.
+         junta = a pendência já tinha conteúdo ou é de outra pessoa: só completa e acrescenta, não troca nada.
+         Sem junta, os campos são os da visita; se a visita for encerrada de novo, só o que mudou NELA depois do primeiro encerramento
+         é trocado (it.gravado), para não desfazer o que alguém escreveu na pendência nesse meio-tempo. */
+      function poeAtendimento(p, it, junta, existia) {
+        const vazia = (x) => !vTxt(x);
+        const eq = ((S.vcli && S.vcli.eqs) || []).find((x) => x.id === it.eqId);
+        const tipo = eq ? eq.tipo : it.tipoId || "";
+        const novo = {
+          eqId: it.eqId || "", tipoId: tipo, sis: tipo ? tp(tipo).sis : "", ...dispDe(it),
+          titulo: it.titulo || "", problema: it.problema || "", diag: it.diag || "", acoes: it.acoes || [], solucao: it.solucao || "", obs: it.obs || "", texto: it.texto || "", status: it.status || "",
+        };
+        const igual = (a, b) => JSON.stringify(a ?? "") === JSON.stringify(b ?? "");
+        if (junta) {
+          if (igual(it.gravado, novo)) return; // encerrada de novo sem mudar este atendimento
+          p.acoes = [...new Set([...(p.acoes || []), ...novo.acoes])];
+          const extra = [novo.problema && REGRAS.chave(novo.problema) !== REGRAS.chave(p.problema) ? "Problema: " + novo.problema : "", novo.diag ? "Diagnóstico: " + novo.diag : "", novo.solucao && !vazia(p.solucao) ? "Solução: " + novo.solucao : "", novo.texto, novo.obs].filter(Boolean).join("\n");
+          if (vazia(p.solucao) && novo.solucao) p.solucao = novo.solucao;
+          if (extra && !String(p.obs || "").includes(extra)) p.obs = [p.obs, `Visita de ${bd(S.visit.data)}: ${extra}`].filter(Boolean).join("\n");
+          if ((!p.causa || p.causa === "diag") && novo.causa !== "diag") p.causa = novo.causa;
+          if (!p.problemaId && novo.problemaId) Object.assign(p, { problemaId: novo.problemaId, problemaNome: novo.problemaNome });
+          if (novo.dispStatus) p.dispStatus = novo.dispStatus;
+        } else {
+          for (const [k, x] of Object.entries(novo)) {
+            if (existia && it.gravado && igual(it.gravado[k], x)) continue;
+            // o que ficou em branco na visita não apaga o que a pendência já tinha
+            if (existia && !it.gravado && (vazia(x) || (k === "causa" && x === "diag")) && !vazia(p[k])) continue;
+            p[k] = x;
+          }
+          if (p.origem === "inventário") p.origem = "visita"; // deixou de ser automática: tem atendimento escrito
+        }
+        it.gravado = clone(novo);
+      }
+
       async function encerrar() {
         if (!podeEditarVisita(S.visit)) return;
         flushAll();
@@ -3994,9 +4070,34 @@
         try {
           const fora = new Set(); // pendências que saem do relatório: excluídas ou desconsideradas (dispositivo VAZIO) com a visita aberta
           // concluída por outra pessoa enquanto esta visita estava aberta (não foi nesta visita): continua concluída
+          let juntadas = 0,
+            foraIt = 0;
+          const criadasAqui = [];
+          // um dispositivo = uma pendência aberta (central, painel, controladora, NVR e servidor: uma por problema)
+          const abertasCli = (await DB.list("pendencias", fCli(c)).catch(() => S.pendAbertas || [])).filter((x) => x.clienteId === c.id && REGRAS.pendAberta(x));
+          const jaAberta = async (x) => {
+            const ex = REGRAS.pendJaAberta([...criadasAqui, ...abertasCli], { ...x, clienteId: c.id }, invDoCliente(c).find((d) => d.id === x.dispId));
+            if (!ex || criadasAqui.includes(ex)) return ex;
+            const cur = await DB.get("pendencias", ex.id).catch(() => ex);
+            return cur && REGRAS.pendAberta(cur) ? cur : undefined;
+          };
           const concFora = (cur) => !cur.aberta && !(cur.historico || []).some((h) => h.visitaId === v.id && h.status === "Concluída");
           for (const p of v.pend) {
             // pendências já existentes (e novas digitadas na visita)
+            const ex = p.nova && !p.concluir && (await jaAberta(p));
+            if (ex) {
+              // nova digitada na visita para um dispositivo que já tem pendência aberta: entra na que existe
+              const dono = { base: clone(ex) },
+                antes = baseP(ex),
+                junta = !(REGRAS.pendAuto(ex) && podeEditarPend(ex));
+              poeAtendimento(ex, p, junta, true);
+              pushHist(ex, { data, hora: horaHM(), ts: Date.now(), visitaId: v.id, status: "Atualizada", por: S.me.nome + (junta ? " (atendimento da visita juntado: mesmo dispositivo)" : ""), alt: difPend(antes, ex) });
+              gravar("pendencias", ex.id, clone(ex), dono);
+              Object.keys(p).forEach((k) => delete p[k]);
+              Object.assign(p, clone(ex), { concluir: false });
+              juntadas++;
+              continue;
+            }
             if (!podeEditarPend(p)) {
               // pendência de outro técnico: ações, solução, observação e texto livre, sobre a versão atual do banco
               const cur = await DB.get("pendencias", p.id);
@@ -4052,90 +4153,47 @@
             gravar("pendencias", p.id, semTransitorios(p), dono);
             if (nova) delete p.nova; // já está no banco: se a visita for encerrada de novo, atualiza em vez de criar outra vez
           }
-          // um dispositivo = uma pendência aberta (centrais/painéis/controladoras/NVR: uma por problema)
-          const abertasCli = (S.pendAbertas || []).filter((x) => x.clienteId === c.id && REGRAS.pendAberta(x));
-          const criadasAqui = {};
-          const nTxt = (x) => semAc(String(x || "")).toUpperCase().replace(/\s+/g, " ").trim();
           for (const it of v.itens) {
-            // corretivas não resolvidas viram pendência
+            // corretivas não resolvidas viram pendência; as resolvidas ficam registradas como concluídas no mesmo dia
             let old = it.pendId ? await DB.get("pendencias", it.pendId) : null;
-            let juntou = null;
-            const donoIt = old ? { base: clone(old) } : null;
-            if (!it.resolvido && !it.pendId && it.dispId) {
-              const d = invDoCliente(c).find((x) => x.id === it.dispId);
-              const multiplo = REGRAS.variasPendencias({ tipo: d && d.tipo, tag: (d && d.tag) || it.dispTag });
-              const mesmo = (x) => !multiplo || nTxt(x.problema || x.titulo) === nTxt(it.problema || it.titulo);
-              const ex = (criadasAqui[it.dispId] || []).find(mesmo) || abertasCli.find((x) => x.dispId === it.dispId && mesmo(x));
-              if (ex) {
-                juntou = (await DB.get("pendencias", ex.id).catch(() => null)) || ex;
-                it.pendId = juntou.id;
+            if (!old && it.dispId) {
+              // ainda sem pendência gravada (ou a gravada não existe mais): se o dispositivo já tem uma aberta, o atendimento entra nela
+              const ex = await jaAberta({ ...it, id: it.pendId || "" });
+              const recebe = ex && REGRAS.pendAuto(ex) && podeEditarPend(ex); // aberta pelo inventário, em branco: passa a ser a deste atendimento
+              if (ex && (!it.resolvido || REGRAS.pendAuto(ex))) {
+                old = ex;
+                delete it.gravado; // é outra pendência: nada desta visita foi escrito nela ainda
+                it.pendId = ex.id;
+                it.junto = !recebe;
+                juntadas++;
               }
             }
-            if (juntou) {
-              // junta o atendimento na pendência que já existe (só ações, observação e histórico: vale para qualquer perfil)
-              const p = juntou,
-                donoJ = { base: clone(juntou) };
-              p.acoes = [...new Set([...(p.acoes || []), ...(it.acoes || [])])];
-              const extra = [it.problema && nTxt(it.problema) !== nTxt(p.problema) ? "Problema: " + it.problema : "", it.diag ? "Diagnóstico: " + it.diag : "", it.texto || "", it.obs || ""].filter(Boolean).join("\n");
-              if (extra) p.obs = [p.obs, `Visita de ${bd(data)}: ${extra}`].filter(Boolean).join("\n");
-              pushHist(p, { data, hora: horaHM(), ts: Date.now(), visitaId: v.id, status: it.status || "Atualizada", por: S.me.nome + " (atendimento da visita juntado: mesmo dispositivo)" });
-              gravar("pendencias", p.id, p, donoJ);
+            const donoIt = old ? { base: clone(old) } : null;
+            if (old && !it.resolvido && (old.desconsiderada || concFora(old))) {
+              foraIt++; // dispositivo virou VAZIO ou outra pessoa concluiu: a visita não reabre
               continue;
             }
-            if (!it.resolvido) {
-              if (!it.pendId) it.pendId = uid();
-              const p = old || {
-                id: it.pendId,
-                clienteId: c.id,
-                equipeId: c.equipeId,
-                criadaPorId: S.user.uid,
-                criadaPorNome: S.me.nome,
-                criada: data,
-                origemVisita: v.id,
-                historico: [],
-              };
-              const eqIt = c.eqs.find((x) => x.id === it.eqId);
-              Object.assign(p, {
-                eqId: it.eqId || "",
-                tipoId: eqIt ? eqIt.tipo : it.tipoId || "",
-                sis: eqIt ? tp(eqIt.tipo).sis : it.tipoId ? tp(it.tipoId).sis : "",
-                ...dispDe(it),
-                titulo: it.titulo,
-                problema: it.problema,
-                diag: it.diag,
-                acoes: it.acoes || [],
-                solucao: it.solucao,
-                obs: it.obs,
-                texto: it.texto,
-                status: it.status || "",
-                aberta: true,
-              });
-              ["concluidaEm", "concluidaPorId", "concluidaPorNome"].forEach((k) => delete p[k]);
-              pushHist(p, { data, hora: horaHM(), ts: Date.now(), visitaId: v.id, status: it.status || (old ? "Atualizada" : "Aberta"), por: S.me.nome });
-              gravar("pendencias", p.id, p, donoIt);
-              if (it.dispId) (criadasAqui[it.dispId] = criadasAqui[it.dispId] || []).push(p);
-            } else {
-              // resolvida na própria visita: fica registrada como pendência concluída (aberta e concluída no mesmo dia)
-              if (!old && !(it.titulo || it.problema || it.diag || it.texto || it.solucao)) continue;
-              if (!it.pendId) it.pendId = uid();
-              const eqIt = c.eqs.find((x) => x.id === it.eqId);
-              const antes = old ? baseP(old) : null;
-              const p = old || { id: it.pendId, clienteId: c.id, equipeId: c.equipeId, criadaPorId: S.user.uid, criadaPorNome: S.me.nome, criada: data, origemVisita: v.id, historico: [] };
-              Object.assign(p, {
-                eqId: it.eqId || "",
-                tipoId: eqIt ? eqIt.tipo : it.tipoId || "",
-                sis: eqIt ? tp(eqIt.tipo).sis : it.tipoId ? tp(it.tipoId).sis : "",
-                ...dispDe(it),
-                titulo: it.titulo, problema: it.problema, diag: it.diag, acoes: it.acoes || [], solucao: it.solucao, obs: it.obs, texto: it.texto,
-                status: it.status || "Concluída",
-                aberta: false, concluidaEm: data, concluidaPorId: S.user.uid, concluidaPorNome: S.me.nome,
-              });
+            if (it.resolvido && !old && !(it.titulo || it.problema || it.diag || it.texto || it.solucao)) continue;
+            if (!it.pendId) it.pendId = uid();
+            const antes = old ? baseP(old) : null;
+            const p = old || { id: it.pendId, clienteId: c.id, equipeId: c.equipeId, criadaPorId: S.user.uid, criadaPorNome: S.me.nome, criada: data, origemVisita: v.id, historico: [] };
+            const junta = !!old && (it.junto || !podeEditarPend(old));
+            poeAtendimento(p, it, junta, !!old);
+            if (it.resolvido) {
+              Object.assign(p, { aberta: false, concluidaEm: data, concluidaPorId: S.user.uid, concluidaPorNome: S.me.nome });
+              if (!junta) p.status = it.status || "Concluída";
               if (!old) pushHist(p, { data, hora: horaHM(), ts: Date.now() - 1, visitaId: v.id + ":a", status: "Aberta", por: S.me.nome });
               pushHist(p, { data, hora: horaHM(), ts: Date.now(), visitaId: v.id, status: "Concluída", por: S.me.nome, alt: old ? difPend(antes, p) : [] });
-              gravar("pendencias", p.id, p, donoIt);
+            } else {
+              p.aberta = true;
+              ["concluidaEm", "concluidaPorId", "concluidaPorNome"].forEach((k) => delete p[k]);
+              pushHist(p, { data, hora: horaHM(), ts: Date.now(), visitaId: v.id, status: it.status || (old ? "Atualizada" : "Aberta"), por: S.me.nome + (junta ? " (atendimento da visita juntado: mesmo dispositivo)" : ""), ...(old ? { alt: difPend(antes, p) } : {}) });
+              if (it.dispId) criadasAqui.push(p);
             }
+            gravar("pendencias", p.id, p, donoIt);
           }
           if (fora.size) v.pend = v.pend.filter((p) => !fora.has(p.id));
+          v.pend = v.pend.filter((p, i, l) => l.findIndex((x) => x.id === p.id) === i);
           v.snap = makeSnap(v, c);
           v.status = "encerrada";
           v.encerradaEm = Date.now();
@@ -4149,7 +4207,8 @@
             gravar("clientes", c.id, cf, donoC);
           }
           await gerarDocx(v.snap);
-          toast("Relatório gerado" + (fora.size ? ` · ${fora.size} pendência(s) ficaram de fora: já tinham sido concluídas, excluídas ou desconsideradas (dispositivo VAZIO)` : ""));
+          const nFora = fora.size + foraIt;
+          toast("Relatório gerado" + (juntadas ? ` · ${juntadas} atendimento(s) entraram na pendência que o dispositivo já tinha` : "") + (nFora ? ` · ${nFora} pendência(s) ficaram de fora: já tinham sido concluídas, excluídas ou desconsideradas (dispositivo VAZIO)` : ""));
           render();
           if (v.excecao && v.autorizacaoId) {
             // termina o acesso temporário depois que tudo foi gravado
@@ -4631,6 +4690,8 @@
         pcReopen(el) {
           const p = S.pc[+el.dataset.i];
           if (!podeEditarPend(p)) return;
+          const ex = REGRAS.pendJaAberta([...(S.pendAbertas || []), ...(S.pc || [])], p, invDoCliente(S.cli).find((x) => x.id === p.dispId));
+          if (ex) return void alert(`${p.dispTag || p.dispId} já tem uma pendência aberta ("${ex.titulo || "sem título"}").\n\nUse essa pendência em vez de reabrir a antiga.`);
           p.aberta = true;
           delete p.concluidaEm;
           delete p.concluidaPorId;

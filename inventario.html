@@ -17,7 +17,7 @@
     <!-- ExcelJS: monta a planilha exportada no modelo profissional (cores, painel, abas por sistema) -->
     <script src="vendor/exceljs-4.4.0.min.js"></script>
     <script src="config.js"></script>
-    <script src="regras.js?v=2026122802"></script>
+    <script src="regras.js?v=2026122901"></script>
     <link rel="preload" href="vendor/archivo-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="estilo.css?v=2026122804" />
   </head>
@@ -1028,23 +1028,18 @@
       /* ---- um dispositivo = uma pendência aberta; dispositivo excluído = pendência some ----
          órfãs: pendência aberta (ou desconsiderada) com dispositivo de um sistema carregado que não existe mais no inventário;
          duplicadas: mais de uma pendência aberta (não desconsiderada) para o mesmo dispositivo. */
-      const pesoPend = (p) => (p.problemaId ? 8 : 0) + (p.causa && p.causa !== "diag" ? 4 : 0) + ((p.acoes || []).length || p.diag || p.solucao ? 2 : 0) + (p.historico || []).length / 100;
       function diagPend() {
         const ids = new Set(),
           sisCarregados = new Set(Object.keys(S.inv).map((k) => semAcento(k).toUpperCase()));
         Object.values(S.inv).forEach((d) => (d.itens || []).forEach((i) => ids.add(i.id)));
         const ab = (S.pend || []).filter((p) => p.aberta && p.dispId);
         const orfas = ab.filter((p) => !ids.has(p.dispId) && (!p.dispSis || sisCarregados.has(semAcento(p.dispSis).toUpperCase())));
-        const porDisp = new Map();
-        // só as automáticas (abertas pelo inventário): pendências escritas no diário podem ser problemas diferentes do mesmo equipamento (ex.: laços de uma central)
-        ab.filter((p) => ids.has(p.dispId) && p.origem === "inventário").forEach((p) => (porDisp.get(p.dispId) || porDisp.set(p.dispId, []).get(p.dispId)).push(p));
-        // fica uma pendência por dispositivo: a aberta com mais informação; desconsiderada só fica se for a única
-        const dup = [...porDisp.values()]
-          .filter((l) => l.length > 1 && l.some((p) => !p.desconsiderada))
-          .map((l) => {
-            const o = l.slice().sort((a, b) => !!a.desconsiderada - !!b.desconsiderada || pesoPend(b) - pesoPend(a) || String(a.criada).localeCompare(String(b.criada)));
-            return { fica: o[0], sai: o.slice(1) };
-          });
+        // um dispositivo = uma pendência aberta: a automática (aberta pelo inventário, sem nada escrito) é juntada na que o técnico escreveu
+        const itemDe = new Map();
+        Object.values(S.inv).forEach((d) => (d.itens || []).forEach((i) => itemDe.set(i.id, i)));
+        const rep = REGRAS.pendRepetidas(ab.filter((p) => ids.has(p.dispId)), (id) => itemDe.get(id));
+        const dup = rep.filter((x) => x.sai.length),
+          conferir = rep.filter((x) => x.conferir.length); // duas escritas por técnico: só avisa
         // dispositivo sem rede (OFFLINE/FALHA) sem nenhuma pendência aberta
         const comPend = new Set(ab.filter((p) => !p.desconsiderada).map((p) => p.dispId));
         const semPend = [];
@@ -1053,14 +1048,14 @@
         const tagDe = new Map();
         Object.values(S.inv).forEach((d) => (d.itens || []).forEach((i) => tagDe.set(i.id, i.tag || "")));
         const tagVelha = ab.filter((p) => !p.desconsiderada && ids.has(p.dispId) && tagDe.get(p.dispId) && (p.dispTag || "") !== tagDe.get(p.dispId));
-        return { orfas, dup, semPend, tagVelha, tagDe };
+        return { orfas, dup, conferir, semPend, tagVelha, tagDe };
       }
       const nArrumar = (D) => D.orfas.length + D.dup.reduce((a, d) => a + d.sai.length, 0) + D.semPend.length + D.tagVelha.length;
       /* pendência cujo dispositivo saiu do inventário: a automática (aberta pelo inventário) é apagada;
          a escrita no diário NUNCA é apagada — passa para o dispositivo que ficou com a mesma TAG (ex.: duplicado removido)
          ou só fica sem dispositivo, com o histórico registrando a troca. */
       async function desligaPend(p, semEste = "") {
-        if (p.origem === "inventário") return DB.del("pendencias", p.id).catch((e) => console.warn("pendência", p.id, e.code || e.message));
+        if (REGRAS.pendAuto(p)) return DB.del("pendencias", p.id).catch((e) => console.warn("pendência", p.id, e.code || e.message));
         const tg = semAcento(p.dispTag || "").toUpperCase().trim();
         let novo = null;
         if (tg)
@@ -1082,21 +1077,14 @@
       async function arrumaPend(D = diagPend(), silencioso = false) {
         let n = 0;
         for (const p of D.orfas) {
-          if (p.origem === "inventário") {
-            // automática: o dispositivo saiu do inventário, a pendência some junto
+          if (REGRAS.pendAuto(p)) {
+            // automática e sem nada escrito: o dispositivo saiu do inventário, a pendência some junto
             await DB.del("pendencias", p.id).catch((e) => console.warn("órfã", p.id, e.code || e.message));
           } else await desligaPend(p);
           n++;
         }
         for (const { fica, sai } of D.dup) {
-          const f = clone(fica);
-          for (const x of sai) {
-            if ((!f.causa || f.causa === "diag") && x.causa && x.causa !== "diag") f.causa = x.causa;
-            if (!f.problemaId && x.problemaId) Object.assign(f, { problemaId: x.problemaId, problemaNome: x.problemaNome });
-            ["diag", "solucao", "obs", "texto"].forEach((k) => !f[k] && x[k] && (f[k] = x[k]));
-            if ((x.acoes || []).length) f.acoes = [...new Set([...(f.acoes || []), ...x.acoes])];
-            if (String(x.criada || "") < String(f.criada || "")) f.criada = x.criada; // vale a data mais antiga
-          }
+          const f = clone(REGRAS.juntaPend(fica, sai));
           const d0 = new Date();
           f.historico = [...(f.historico || []), { data: hoje(), hora: `${pad(d0.getHours())}:${pad(d0.getMinutes())}`, ts: Date.now(), status: "Atualizada", por: meuNome() + ` (juntou ${sai.length} pendência(s) duplicada(s) do mesmo dispositivo)` }];
           await DB.set("pendencias", f.id, f);
@@ -1939,9 +1927,11 @@
         const DP = diagPend(),
           nArr = nArrumar(DP);
         const avisoArr = nArr
-          ? `<div class="card atencao"><b>Pendências para arrumar</b><div class="sm" style="margin:4px 0 8px">${DP.dup.length ? `${DP.dup.reduce((a, d) => a + d.sai.length, 0)} duplicada(s) — mesmo dispositivo com mais de uma pendência automática (aberta pelo inventário): ${DP.dup.map((d) => esc(d.fica.dispTag || d.fica.titulo)).slice(0, 12).join(", ")}${DP.dup.length > 12 ? "…" : ""}. ` : ""}${DP.orfas.length ? `${DP.orfas.length} de dispositivo(s) que não existe(m) mais no inventário: ${DP.orfas.map((p) => esc(p.dispTag || p.titulo)).slice(0, 12).join(", ")}${DP.orfas.length > 12 ? "…" : ""}. ` : ""}${DP.semPend.length ? `${DP.semPend.length} dispositivo(s) sem rede sem pendência: ${DP.semPend.map(([, it]) => esc(it.tag || it.id)).slice(0, 12).join(", ")}${DP.semPend.length > 12 ? "…" : ""}. ` : ""}${DP.tagVelha.length ? `${DP.tagVelha.length} pendência(s) com a TAG antiga: ${DP.tagVelha.map((p) => esc((p.dispTag || p.titulo) + " → " + DP.tagDe.get(p.dispId))).slice(0, 8).join(", ")}.` : ""}</div>${ehAdmin() ? `<button class="b s" data-a="arrumaPend" style="margin:0">Arrumar agora</button> <span class="sm">As duplicadas viram uma só (fica a que tem causa/problema/ações, e o resto é juntado nela). Sem dispositivo: as automáticas são apagadas; as escritas no diário nunca são apagadas — passam para o dispositivo que ficou com a mesma TAG, ou ficam sem dispositivo. Pendências escritas no diário nunca são juntadas.</span>` : '<span class="sm">Peça ao administrador para arrumar.</span>'}</div>`
+          ? `<div class="card atencao"><b>Pendências para arrumar</b><div class="sm" style="margin:4px 0 8px">${DP.dup.length ? `${DP.dup.reduce((a, d) => a + d.sai.length, 0)} duplicada(s) — mesmo dispositivo com mais de uma pendência aberta (a automática entra na que o técnico escreveu): ${DP.dup.map((d) => esc(d.fica.dispTag || d.fica.titulo)).slice(0, 12).join(", ")}${DP.dup.length > 12 ? "…" : ""}. ` : ""}${DP.orfas.length ? `${DP.orfas.length} de dispositivo(s) que não existe(m) mais no inventário: ${DP.orfas.map((p) => esc(p.dispTag || p.titulo)).slice(0, 12).join(", ")}${DP.orfas.length > 12 ? "…" : ""}. ` : ""}${DP.semPend.length ? `${DP.semPend.length} dispositivo(s) sem rede sem pendência: ${DP.semPend.map(([, it]) => esc(it.tag || it.id)).slice(0, 12).join(", ")}${DP.semPend.length > 12 ? "…" : ""}. ` : ""}${DP.tagVelha.length ? `${DP.tagVelha.length} pendência(s) com a TAG antiga: ${DP.tagVelha.map((p) => esc((p.dispTag || p.titulo) + " → " + DP.tagDe.get(p.dispId))).slice(0, 8).join(", ")}.` : ""}</div>${ehAdmin() ? `<button class="b s" data-a="arrumaPend" style="margin:0">Arrumar agora</button> <span class="sm">As duplicadas viram uma só (fica a que tem causa/problema/ações, e o resto é juntado nela). Sem dispositivo: as automáticas são apagadas; as escritas no diário nunca são apagadas — passam para o dispositivo que ficou com a mesma TAG, ou ficam sem dispositivo. Pendências escritas no diário nunca são juntadas.</span>` : '<span class="sm">Peça ao administrador para arrumar.</span>'}</div>`
           : "";
-        return `${avisoArr}<div class="kpis"><div class="kpi${ab.length ? " red" : ""}"><div class="r">Em aberto</div><div class="n">${ab.length}</div></div><div class="kpi"><div class="r">Concluídas</div><div class="n">${co.length}</div></div><div class="kpi"><div class="r">Tempo médio para concluir</div><div class="n">${tm === null ? "—" : String(Math.round(tm * 10) / 10).replace(".", ",") + " d"}</div></div></div>
+        const avisoConf = DP.conferir.length ? `<div class="note">${DP.conferir.length} dispositivo(s) com duas pendências escritas por técnico: ${DP.conferir.slice(0, 12).map((x) => `<a data-a="vaiItem" data-id="${esc(x.dispId)}">${esc(x.fica.dispTag || x.dispId)}</a>`).join(", ")}. Se for o mesmo problema, conclua ou exclua uma delas no diário.</div>` : "";
+        const kp = REGRAS.contaPend(ab);
+        return `${avisoArr}${avisoConf}<div class="kpis"><div class="kpi${ab.length ? " red" : ""}"><div class="r">Em aberto</div><div class="n">${ab.length}</div></div><div class="kpi"><div class="r">Dispositivos com pendência</div><div class="n">${kp.dispositivos}</div></div><div class="kpi"><div class="r">Concluídas</div><div class="n">${co.length}</div></div><div class="kpi"><div class="r">Tempo médio para concluir</div><div class="n">${tm === null ? "—" : String(Math.round(tm * 10) / 10).replace(".", ",") + " d"}</div></div></div>
   <div class="note info">Estas são as pendências do diário para este cliente. Dispositivo que fica OFFLINE ou em FALHA no inventário abre uma pendência automaticamente; se ele for marcado como VAZIO, a pendência é desconsiderada (e volta se ele deixar de ser VAZIO). A conclusão é sempre feita no diário.</div>
   ${(() => {
     const semP = itensInv().filter((it) => semRede(it) && !temPendAberta(it)).length;
@@ -2249,7 +2239,8 @@
           const qd = quadroDoItem(invTodo, it);
           const pr = probs.find((x) => x.localId === it.id || (qd && semRede(qd.it) && x.localId === qd.it.id));
           // pendência desconsiderada antes (dispositivo estava VAZIO): reabre a mesma, mantendo o histórico
-          const des = todasP.find((p) => p.desconsiderada && p.dispId === it.id);
+          const dess = todasP.filter((p) => p.desconsiderada && p.dispId === it.id),
+            des = dess.find((p) => !REGRAS.pendAuto(p)) || dess[0];
           if (des) {
             await reabrePend(des, it, pr);
             ja.add(it.id);
@@ -2322,7 +2313,7 @@
       async function voltaPendVazio(cli, devs) {
         const D = new Map(devs.filter((d) => !ehVazio(d)).map((d) => [d.id, d]));
         if (!D.size) return 0;
-        const L = (await pendsDoCliente(cli)).filter((p) => p.desconsiderada && D.has(p.dispId) && p.origem !== "inventário");
+        const L = (await pendsDoCliente(cli)).filter((p) => p.desconsiderada && D.has(p.dispId) && !REGRAS.pendAuto(p));
         for (const p of L) await reabrePend(p, D.get(p.dispId));
         return L.length;
       }
@@ -2901,7 +2892,7 @@
             audita("excluiu dispositivo", "inventario", doc.id, `${cliNome(S.cliId)} · ${it.id} · ${it.tag}`);
             const dele = (S.pend || []).filter((p) => p.aberta && p.dispId === it.id);
             for (const p of dele) await desligaPend(p, it.id);
-            const nAuto = dele.filter((p) => p.origem === "inventário").length;
+            const nAuto = dele.filter(REGRAS.pendAuto).length;
             toast("Dispositivo excluído" + (nAuto ? ` · ${nAuto} pendência(s) automática(s) dele apagada(s)` : "") + (dele.length - nAuto ? ` · ${dele.length - nAuto} pendência(s) do diário mantida(s)` : ""));
           }
         },
@@ -4065,7 +4056,9 @@
         });
         P.getCell(R + 4 + porSis.length, 1).value = "Canais/posições VAZIO não contam como dispositivo (nem nas senhas e pendências). Disponibilidade = Online/Operando ÷ (online + falha + offline). Quadros e resumo são fórmulas: mudam se você alterar status ou pendências nas abas. Os gráficos são imagens com a situação do momento da exportação." + (() => {
           const fora = pendAb - porSis.reduce((a, x) => a + x.pend, 0);
-          return fora ? ` O total de pendências inclui ${fora} de sistema que não está no inventário.` : "";
+          const k = REGRAS.contaPend(pendAbertas);
+          const difere = k.total !== k.dispositivos ? ` "Pendências em aberto" conta pendências, não dispositivos: são ${k.total} pendência(s) em ${k.dispositivos} dispositivo(s)${k.comMais.length ? `; com mais de uma: ${k.comMais.slice(0, 8).map((x) => `${x.tag || x.id} (${x.id}): ${x.n}`).join(", ")}` : ""}${k.semDisp ? `; ${k.semDisp} sem dispositivo ligado` : ""}.` : "";
+          return difere + (fora ? ` O total de pendências inclui ${fora} de sistema que não está no inventário.` : "");
         })();
         P.getCell(R + 4 + porSis.length, 1).font = xFont({ size: 9, italic: true, color: "7F7F7F" });
 
@@ -4100,7 +4093,7 @@
           const sc = colL(ci.sconf),
             pdc = colL(ci.pend);
           quadro(W, 6, 6, "Senhas a confirmar", { formula: `COUNTIF(${sc}10:${sc}${FIMF},"A CONFIRMAR")`, result: cnt((i) => senhaPend(sis, i, S.aces)) }, "FDE9E7", "9C0006", "0");
-          quadro(W, 6, 7, "Com pendência", { formula: `COUNTIF(${pdc}10:${pdc}${FIMF},">0")`, result: cnt(temPendAberta) }, "FCE4D6", "843C0C", "0");
+          quadro(W, 6, 7, "Dispositivos com pendência", { formula: `COUNTIF(${pdc}10:${pdc}${FIMF},">0")`, result: cnt(temPendAberta) }, "FCE4D6", "843C0C", "0");
           W.getRow(6).height = 26;
           W.getRow(7).height = 30;
           cols.forEach(([k, t], i) => cab(W, 9, i + 1, t, ACESSO.includes(k) ? XC.acesso : XC.cinza));
