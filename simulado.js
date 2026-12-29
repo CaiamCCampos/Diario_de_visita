@@ -5568,7 +5568,13 @@
             const cols = colsAv(T.aviso);
             if (!colsPadrao(cols)) E.aviso = E.aviso.map((r) => cols.map((c) => (c < 0 ? "" : c === 5 ? (r[5] ? `${D} – ${r[5]}h` : D) : r[c] || "")));
           }
-          if (d.padrao) E.press = (E.mod || []).filter((r) => /PRESSURIZ|PRESS\b|_PRESS/i.test(r.join(" ")));
+          if (d.padrao) {
+            // os itens da tela Pressurização e, depois, os módulos de pressurização que não estejam nela (mesma TAG ou mesmo painel/laço/endereço)
+            const meus = E.press || [],
+              tagP = (r) => norm(String(r[5] || "")).trim(),
+              endP = (r) => (String(r[4] || "").trim() ? [r[2], r[3], r[4]].map((x) => String(x || "").trim()).join("|") : "");
+            E.press = [...meus, ...(E.mod || []).filter((r) => /PRESSURIZ|PRESS\b|_PRESS/i.test(r.join(" ")) && !meus.some((m) => (tagP(m) && tagP(m) === tagP(r)) || (endP(m) && endP(m) === endP(r))))];
+          }
           for (const k of ["ac", "nc", "inter", "acion", "det", "aviso", "mod", "rep", ...(d.padrao ? ["press"] : [])]) {
             // todas as não conformidades estão em grupos: a tabela geral sai (com a legenda e o parágrafo que a apresentava)
             if (k === "nc" && ncTpl && !E.nc.length) continue;
@@ -6253,7 +6259,7 @@
           e.med[k] = e.med[k] || [];
           e.ant[k] = e.ant[k] || [];
         }
-        for (const k of ["acion", "det", "aviso", "mod", "rep", "ac", "nc", "inter", "nctx", "intx"]) e.ev[k] = e.ev[k] || [];
+        for (const k of ["acion", "det", "aviso", "mod", "rep", "press", "ac", "nc", "inter", "nctx", "intx"]) e.ev[k] = e.ev[k] || [];
         e.ev.nctx.forEach((it) => it && !it[2] && (it[2] = uid()));
         e.ev.intx.forEach((it) => it && !it[2] && (it[2] = uid()));
         if (e.padrao) {
@@ -6503,7 +6509,7 @@
           ant: e.ant,
           med: e.med,
           chk: e.chk,
-          ev: { ...e.ev, acion: comData(e.ev.acion), det: comData(e.ev.det), mod: comData(e.ev.mod), nc: comData(e.ev.nc) },
+          ev: { ...e.ev, acion: comData(e.ev.acion), det: comData(e.ev.det), mod: comData(e.ev.mod), press: comData(e.ev.press), nc: comData(e.ev.nc) },
           fotos,
           legendas,
           pares,
@@ -6528,6 +6534,7 @@
         acion: SD_EVT,
         det: SD_EVT,
         mod: [...SD_EVT, [1, "Tipo", 6, "dlSdMod"]],
+        press: [...SD_EVT, [1, "Acionador (o que disparou)", 6]],
         nc: [[0, "Hora", 2, "time"], [1, "Tipo", 4], ...SD_EVT.slice(1)],
         aviso: [
           [5, "Hora", 2, "time", "avisoHoraLinha"],
@@ -6568,6 +6575,7 @@
         acion: () => [horaAgora(), "ALARME", "", "", "", "", ""],
         det: () => [horaAgora(), "ALARME", "", "", "", "", ""],
         mod: () => [horaAgora(), "MODULO COMANDO", "", "", "", "", ""],
+        press: () => [horaAgora(), "", "", "", "", "", ""],
         nc: () => [horaAgora(), "", "", "", "", "", ""],
         aviso: () => ["Sirene", "", "Satisfatório", "Audiovisual", "", ...(S.sdB && S.sdB.info && S.sdB.info.avisoHoraLinha ? [horaAgora()] : [])],
         rep: () => ["", "", "Satisfatório", "Ativo", ""],
@@ -6577,8 +6585,8 @@
       };
       const SD_FOTO = { alim: "centrais", lacos: "laços", sirenes: "laço das sirenes", acion: "acionadores", det: "detectores", aviso: "avisadores", modulos: "módulos", catracas: "catracas", elev: "elevadores", repet: "repetidora", press: "pressurização" };
       // fotos ligadas a um dispositivo pontual: lugar da foto -> lista de eventos de onde vem o dispositivo
-      const SD_FOTO_EV = { acion: "acion", det: "det", aviso: "aviso", catracas: "mod", elev: "mod", modulos: "mod", repet: "rep", nctx: "nctx", intx: "intx" };
-      const SD_DEV_TIT = { acion: "Acionador manual", det: "Detector", aviso: "Avisador", catracas: "Catraca", elev: "Elevador", modulos: "Módulo", repet: "Repetidora", nctx: "Não conformidade", intx: "Interface" };
+      const SD_FOTO_EV = { acion: "acion", det: "det", aviso: "aviso", catracas: "mod", elev: "mod", modulos: "mod", repet: "rep", press: "press", nctx: "nctx", intx: "intx" };
+      const SD_DEV_TIT = { acion: "Acionador manual", det: "Detector", aviso: "Avisador", catracas: "Catraca", elev: "Elevador", modulos: "Módulo", repet: "Repetidora", press: "Pressurização", nctx: "Não conformidade", intx: "Interface" };
       function sdDevNome(evk, r) {
         if (!r) return "";
         if (evk === "nctx" || evk === "intx") return (String(r[0] || "").trim() || String(r[1] || "").split("\n")[0].trim()).slice(0, 90).replace(/[.;,\s]+$/, "");
@@ -6694,7 +6702,7 @@
         }
         if (k === "mod") return R("", junta(String(e.ev.mod.length), ft("catracas", "elev", "modulos")));
         if (k === "rep") return R("", junta(String(e.ev.rep.length), ft("repet")));
-        if (k === "press") return R(nf("press") ? "ok" : "", ft("press") || "sem foto");
+        if (k === "press") return R(nf("press") ? "ok" : "", e.padrao && !(e.ev.press || []).length && !nf("press") ? "" : junta(e.padrao ? String((e.ev.press || []).length) : "", ft("press") || "sem foto"));
         if (k === "nc") {
           const n = sdTotalNc(e);
           return [n ? "red" : "", String(n)];
@@ -6738,7 +6746,7 @@
         if (evk) {
           const r = (e.ev[evk] || [])[+dev];
           if (!r) return String(f.desc || "").trim();
-          const t = ["acion", "det", "mod"].includes(evk) ? r[5] : evk === "aviso" || evk === "rep" ? r[1] : "";
+          const t = ["acion", "det", "mod", "press"].includes(evk) ? r[5] : evk === "aviso" || evk === "rep" ? r[1] : "";
           return String(t || "").trim() || sdDevNome(evk, r);
         }
         if (SD_MEDK.includes(k)) return sdRot(e, k)[+dev] || "item " + (+dev + 1);
@@ -6766,7 +6774,7 @@
         });
         if (I.padrao) {
           if (I.tem.rep && !l.some((s) => s.k === "repet")) l.push({ k: "repet", tit: "Repetidores", auto: 1 });
-          if (I.tem.press && !l.some((s) => s.k === "press")) l.push({ k: "press", tit: "Pressurização", auto: 1 });
+          if (!l.some((s) => s.k === "press")) l.push({ k: "press", tit: "Pressurização", auto: 1 });
           SD_AMOSTRA.forEach(([k, tit]) => l.push({ k, tit, auto: 1, amostra: 1 }));
         }
         return l;
@@ -7016,7 +7024,7 @@
             cli: c.id,
             rows: ens.flatMap((d) => {
               const x = sdDeDoc(d);
-              return ["acion", "det", "mod", "nc"].flatMap((k) => x.ev[k]);
+              return ["acion", "det", "mod", "press", "nc"].flatMap((k) => x.ev[k]);
             }),
           };
           const and = S.sdl.find((e) => e.status === "andamento");
@@ -7247,7 +7255,7 @@
           ant,
           med: { alim: ant.alim.map((r) => [r[0] || "Ok", "", ""]), lacos: ant.lacos.map(sdLinhaMed), sirenes: ant.sirenes.map(sdLinhaMed) },
           chk: P ? clone(P.chk) : { c4: cp(V.c4), c6: cp(V.c6), c7: cp(V.c7), c12: cp(V.c12) },
-          ev: { acion: [], det: [], aviso: cp(de("aviso")).map((r) => (r.length > 5 ? [...r.slice(0, 5), ""] : r)), avisoHora: "", mod: semHora(de("mod")), rep: cp(de("rep")), ac: cp(de("ac")), nc: semHora(de("nc")), nctx: cp(de("nctx")), inter: cp(de("inter")) },
+          ev: { acion: [], det: [], press: [], aviso: cp(de("aviso")).map((r) => (r.length > 5 ? [...r.slice(0, 5), ""] : r)), avisoHora: "", mod: semHora(de("mod")), rep: cp(de("rep")), ac: cp(de("ac")), nc: semHora(de("nc")), nctx: cp(de("nctx")), inter: cp(de("inter")) },
           fotos: {},
           leg: Object.fromEntries(I.slots.map((x) => [x.k, (P && P.leg[x.k]) || x.tit || ""])),
         };
@@ -7377,7 +7385,13 @@
         // fotos de pressurização: o lugar "press" e os outros lugares de pressurização que vêm depois dele no Word (ex.: Apêndice H)
         const iP = I.slots.findIndex((s) => s.k === "press");
         const pressX = iP < 0 ? [] : I.slots.slice(iP + 1).filter((s) => /^x\d+$/.test(s.k) && /PRESSURIZ/i.test(s.tit || ""));
-        if (slot("press") || pressX.length) P("press", "Pressurização", (slot("press") ? sdFotos("press") : "") + pressX.map((s) => sdFotos(s.k)).join(""));
+        // no documento padrão existe sempre (sem item e sem foto, o tópico e o Apêndice H não saem no Word)
+        if (I.padrao || slot("press") || pressX.length)
+          P(
+            "press",
+            "Pressurização",
+            (I.padrao ? sdLista("press", "Adicione cada painel, ventilador ou ponto da pressurização testado. A hora entra sozinha. Se o local não tem pressurização, deixe vazio.") : "") + (I.padrao || slot("press") ? sdFotos("press") : "") + pressX.map((s) => sdFotos(s.k)).join(""),
+          );
         if (tem("ac")) P("ac", "Locais sem acesso", trazida + sdLista("ac", "Nenhum local sem acesso neste ensaio."));
         if (tem("nc") || tem("inter") || tem("nctx"))
           P(
@@ -7443,8 +7457,10 @@
         for (const k of ["c6", "c7"]) (e.chk[k] || []).forEach((r) => ((ct++), (co += f(r[0]) || f(r[2]))));
         P.schk = [ct && co === ct ? "ok" : co ? "warn" : "", ct ? `${co}/${ct}` : ""];
         const hasP = S.sdB && sdSlotsTodos(S.sdB.info).some((x) => x.k === "press"),
-          nP = (e.fotos.press || []).length;
-        P.spress = hasP ? [nP ? "ok" : "warn", nP ? `${nP} foto(s)` : "sem foto"] : ["", ""];
+          nP = (e.fotos.press || []).length,
+          nI = (e.ev.press || []).length;
+        // vazio no documento padrão = local sem pressurização: não cobra foto
+        P.spress = nP ? ["ok", `${nP} foto(s)`] : nI || (hasP && !e.padrao) ? ["warn", "sem foto"] : ["", ""];
         P.sac = ["", (e.ev.ac || []).length ? String(e.ev.ac.length) : ""];
         const nn = sdTotalNc(e);
         P.snc = [nn ? "red" : "", nn ? String(nn) : ""];

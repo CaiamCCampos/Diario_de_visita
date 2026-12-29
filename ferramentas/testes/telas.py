@@ -310,7 +310,22 @@ def simulado(nav):
     pg.wait_for_timeout(200)
     ok("não conformidades: menu e seção com a mesma conta", pg.evaluate("[sdProg().snc[1],sdResumo('nc')[1]]"), ["3", "3"])
     ok("medições: traço não conta, vazio falta", pg.evaluate("[sdProg().smed[1],sdResumo('alim')[1].split(' ')[0]]"), ["1/2", "1/2"])
-    ok("menu Pressurização mostra a falta de foto", pg.evaluate("sdProg().spress[1]"), "sem foto")
+    ok("Pressurização vazia não cobra foto", pg.evaluate("sdProg().spress[1]"), "")
+    fotos0 = pg.evaluate("(()=>{S.sd.fotos.am_acion=[];return JSON.stringify(S.sd.fotos)})()")
+    pg.evaluate("go('spress')"); pg.wait_for_timeout(200)
+    pg.click('[data-a="sdAdd"][data-k="press"]'); pg.wait_for_timeout(200)
+    ok("Pressurização: adiciona item no documento padrão", [pg.evaluate("S.sd.ev.press.length"), pg.evaluate("sdProg().spress[1]")], [1, "sem foto"])
+    pg.fill('[data-p="sd.ev.press.0.5"]', "PAINEL PRESS TERREO"); pg.fill('[data-p="sd.ev.press.0.6"]', "Casa de maquinas")
+    img = str(RAIZ / "logo.png")
+    pg.locator('.sddev input[type=file][data-sdfoto="press"]').first.set_input_files(img); pg.wait_for_timeout(900)
+    pg.locator('.sdfotos input[type=file][data-sdfoto="press"]').first.set_input_files(img); pg.wait_for_timeout(900)
+    ok("foto do item e foto geral", pg.evaluate("[S.sd.fotos.press.map(f=>f.dev),sdProg().spress]"), [["0", ""], ["ok", "2 foto(s)"]])
+    # ensaio aberto antes da correção (sem a lista): recarregar abre com tudo e com a lista disponível
+    pg.evaluate("(async()=>{const d=await DB.get('sdaiEnsaios',S.sd.id);const j=JSON.parse(d.json);window._f=JSON.stringify(j.fotos)})()"); pg.wait_for_timeout(1500)
+    antes = pg.evaluate("JSON.stringify([S.sd.fotos,S.sd.ev.press])")
+    pg.reload(); pg.wait_for_timeout(2500)
+    ok("recarregar não perde item nem foto", pg.evaluate("JSON.stringify([S.sd.fotos,S.sd.ev.press])"), antes)
+    ok("ensaio antigo, gravado sem a lista, abre igual", pg.evaluate("(()=>{const d=sdDoc(S.sd);const j=JSON.parse(d.json);delete j.ev.press;const e=sdDeDoc({...d,json:JSON.stringify(j)});return [e.ev.press.length,JSON.stringify(e.fotos)===JSON.stringify(S.sd.fotos)]})()"), [0, True])
     for v in ["sini", "smed", "spont", "schk", "spress", "sac", "snc"]:
         pg.evaluate(f"go('{v}')"); pg.wait_for_timeout(120)
         ok(f"aba {v} abre", len(pg.inner_text("#app")) > 100)
@@ -319,6 +334,9 @@ def simulado(nav):
     pg.evaluate("sdWord(false)"); pg.wait_for_timeout(5000)
     import docx
     ok("gera o Word", bool(baixou) and len(docx.Document(SAIDA / "simulado.docx").tables) > 3)
+    corpo = docx.Document(SAIDA / "simulado.docx").element.body
+    txt = " ".join(x.text or "" for x in corpo.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"))
+    ok("Word: item, apêndice e fotos da pressurização", ["PAINEL PRESS TERREO" in txt, "APÊNDICE H – Pressurização" in txt, "[[F:" in txt, txt.count("Casa de maquinas") >= 1, len(list(corpo.iter("{http://schemas.openxmlformats.org/drawingml/2006/picture}pic"))) >= 2], [True, True, False, True, True])
     ok("sem erro de JavaScript", pg.erros, [])
 
 # nada passa da largura da tela e todo texto tem contraste para ler (as duas coisas em celular, tablet e computador)
