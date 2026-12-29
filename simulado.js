@@ -274,7 +274,7 @@
       };
       async function apagaCopiaLocal(apaga) {
         try {
-          if (localStorage.getItem("diario:limpar") !== "1") return;
+          if (localStorage.getItem("diario:limpar") !== "1" || !(await window.unicaAba())) return; // com outra aba aberta, apagar derrubaria a conexão dela
           await apaga();
           localStorage.removeItem("diario:limpar");
         } catch (e) {
@@ -4713,6 +4713,12 @@
         const br = (iso) => String(iso || "").split("-").reverse().join("/");
         const tsDe = (p) => els(p, "t").filter((t) => acima(t, "p") === p);
         const textoP = (p) => tsDe(p).map((t) => t.textContent).join("");
+        // texto do parágrafo separado pelas quebras de linha (Shift+Enter): no cabeçalho, nome e endereço costumam vir no mesmo parágrafo
+        const linhasP = (p) => {
+          let t = "";
+          for (const n of els(p, "*")) t += eh(n, "t") ? n.textContent : eh(n, "br") || eh(n, "cr") ? "\n" : eh(n, "tab") ? " " : "";
+          return t.split("\n").map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean);
+        };
         const psDe = (tc) => els(tc, "p").filter((p) => acima(p, "tc") === tc);
         const textoTc = (tc) => psDe(tc).map(textoP).join(" ").replace(/\s+/g, " ").trim();
         const linhas = (tbl) => filhos(tbl, "tr");
@@ -4964,6 +4970,37 @@
           return "x";
         };
 
+        // ---------- endereço ----------
+        const reRua = /^(av\.?|avenida|r\.|rua|al\.|alameda|rod\.?|rodovia|estr\.?|estrada|p[çc]a\.?|pra[çc]a|trav\.?|travessa|largo|via|viela|marginal)\s+\S.*\d/i;
+        const endRuim = (t) => !String(t || "").trim() || /x{3,}|\bteste\b|\bexemplo\b|[[\]]|\blorem\b/i.test(t);
+        const endChave = (t) => (norm(t).replace(/[.,–-]/g, " ").replace(/^(AVENIDA|AV|RUA|R|ALAMEDA|AL)\s+/, "").match(/^.*?\d+/) || [norm(t)])[0].replace(/\s+/g, " ");
+        // o mesmo endereço aparece na capa, no cabeçalho de todas as páginas e na folha de rosto: não basta ler a capa (pode ter ficado com texto de exemplo)
+        function escolheEndereco(capa, cabs, rosto) {
+          const bom = (l) => l.filter((x) => !endRuim(x)).sort((a, b) => b.length - a.length)[0] || "",
+            c = endRuim(capa) ? "" : capa,
+            h = bom(cabs),
+            r = bom(rosto);
+          const fica = c && h && endChave(c) === endChave(h) ? (h.length > c.length ? h : c) : h || r || c;
+          const outro = capa && fica && endChave(capa) !== endChave(fica) ? capa : "";
+          return { endereco: fica, aviso: outro ? `No Word anterior, a capa tinha outro endereço (“${outro}”). Usei o do cabeçalho das páginas.` : "" };
+        }
+        // ---------- nomes ----------
+        const TRAT = "(?:(?:Sra?|Dra?|Eng[ªa°º]?|Arq)\\.\\s*)*";
+        const reRot = /^\s*(t[ée]cnicos?|executantes?|respons[áa]ve(?:l|is)(?:\s*\(is\))?)\s*(\(s\))?\s*(:|$)\s*/i;
+        const soNomes = (l) => (l || []).map((t) => String(t || "").replace(reRot, "").trim()).filter(Boolean); // tira o rótulo "Técnicos:" do rodapé
+        const respDe = (nome) => (/^(Sra|Dra)\b/i.test(nome) ? "da " : /^(Sr|Dr|Eng|Arq)\b/i.test(nome) ? "do " : "de ") + nome;
+        // ---------- pressurização ----------
+        // só foto com legenda no Word anterior (sem tabela): cada legenda diferente vira um item, com o local separado da identificação
+        function pressDasFotos(slots) {
+          return (slots || [])
+            .filter((s) => /PRESSURIZ/.test(norm(s.tit)))
+            .map((s) => {
+              const t = String(s.tit || "").replace(/^[\s–-]+/, "").replace(/\s+/g, " ").trim(),
+                m = t.match(/^(.*?)[\s,–-]+((?:\d+\s*[°ºª]?\s*(?:SS|SUBSOLO|PAV(?:IMENTO)?\.?|ANDAR))|T[ÉE]RREO|COBERTURA|SUBSOLO|[ÁA]TICO|BARRILETE)$/i);
+              return ["", "", "", "", "", m ? m[1] : t, m ? m[2] : ""];
+            });
+        }
+
         /* ---------- 1) LER o último relatório ----------
            Devolve { info, bytes }: info = dados do cliente e do último ensaio; bytes = o Word pronto para servir de modelo
            (com os lugares das fotos marcados e sem as fotos antigas). */
@@ -4976,7 +5013,11 @@
           const docX = await xml("word/document.xml"),
             body = els(docX, "body")[0];
           const info = { mp: "", nome: "", razao: "", dataAtual: "", dataAnt: "", horaIni: "", horaFim: "", exec: [], resp: "", respCliente: "", tem: {}, rot: {}, val: {}, marca: {}, slots: [] };
-          let capaData = "";
+          let capaData = "",
+            endCapa = "",
+            passou = false;
+          const endRosto = [],
+            endCab = [];
           for (const p of els(body, "p")) {
             const t = textoP(p).replace(/\s+/g, " ").trim();
             if (!t) continue;
@@ -4984,10 +5025,12 @@
             if (!info.mp && (m = t.match(/Refer[êe]ncia:\s*(MP\s?\d{3}\s?\d{3})/i))) info.mp = m[1].replace(/\s/g, "");
             if (!info.razao && (m = t.match(/^Raz[ãa]o Social:\s*(.+)$/i))) info.razao = m[1].trim();
             if (!info.nome && (m = t.match(/^Cliente:\s*(.+)$/i))) info.nome = m[1].trim();
-            if (!info.endereco && (m = t.match(/^Endere[çc]o:\s*(.+)$/i))) info.endereco = m[1].trim();
+            if (!endCapa && (m = t.match(/^Endere[çc]o:\s*(.+)$/i))) endCapa = m[1].trim();
+            if (/^SUM[ÁA]RIO$/i.test(t)) passou = true;
+            if (!passou && !/^Endere/i.test(t)) endRosto.push(...linhasP(p).filter((x) => reRua.test(x) && x.length < 160));
             if (!info.dataAnt && (m = t.match(/ensaio anterior[^.]*?(\d{2}\/\d{2}\/\d{4})/i))) info.dataAnt = m[1];
             if (!capaData && (m = t.match(/Data e hora:\s*(\d{2}\/\d{2}\/\d{4})/i))) capaData = m[1];
-            if (!info.respCliente && /^De acordo com o descrito/i.test(t) && (m = t.match(/responsabilidade d[eoa] ([^.]+)\./i))) info.respCliente = m[1].trim();
+            if (!info.respCliente && /^De acordo com o descrito/i.test(t) && (m = t.match(new RegExp("responsabilidade d[eoa] (" + TRAT + "[^.]+)\\.", "i")))) info.respCliente = m[1].trim();
           }
           for (const n of Object.keys(zip.files)
             .filter((x) => /^word\/(header|footer)\d+\.xml$/.test(x))
@@ -5006,11 +5049,12 @@
                         .map((p) => textoP(p).trim())
                         .filter(Boolean)
                     : [];
-                info.exec = nomes(tcs[i + 1]);
-                info.resp = nomes(tcs[i + 2]).join(" / ");
+                info.exec = soNomes(nomes(tcs[i + 1]));
+                info.resp = soNomes(nomes(tcs[i + 2])).join(" / ");
                 if (!info.mp) info.mp = textoTc(tc).replace(/\s/g, "");
               }
             }
+            if (/header/.test(n)) endCab.push(...els(x, "p").flatMap(linhasP).filter((t) => reRua.test(t) && t.length < 160));
             if (/header/.test(n) && !info.dataAtual) {
               let m = tudo.match(/(\d{2})\s*\/\s*(\d{2})\s*\/\s*(\d{4})\s*\|\s*(\d{2})\s*:\s*(\d{2})\s*h\s*[–-]\s*(\d{2})\s*:\s*(\d{2})/);
               if (m) {
@@ -5021,6 +5065,11 @@
             }
           }
           if (!info.dataAtual) info.dataAtual = capaData;
+          {
+            const E = escolheEndereco(endCapa, endCab, endRosto);
+            info.endereco = E.endereco;
+            if (E.aviso) info.endAviso = E.aviso;
+          }
 
           // tabelas: o que está como "ensaio atual" no Word vira o "anterior" do próximo ensaio
           const T = mapa(body);
@@ -5067,7 +5116,7 @@
             info.marca.c12 = achaMarca(r, [1, 2]);
           }
           if (T.press) info.tem.press = 1;
-          for (const k of ["ac", "nc", "inter", "acion", "det", "aviso", "mod", "rep"])
+          for (const k of ["ac", "nc", "inter", "acion", "det", "aviso", "mod", "rep", "press"])
             if (T[k]) {
               info.tem[k] = 1;
               info.val[k] = dados(T[k], 1).filter(cheia);
@@ -5283,6 +5332,8 @@
               pos = (k) => tx.indexOf(`[[F:${k}]]`);
             info.slots.sort((a, b) => pos(a.k) - pos(b.k));
           }
+          // pressurização: da tabela, se houver; senão, das fotos (muitos relatórios só trazem a foto do painel)
+          if (!(info.val.press || []).length) info.val.press = pressDasFotos(info.slots);
           // tira do arquivo as fotos antigas (ficam as imagens fixas: capa, logos, matriz de causa e efeito)
           const relsN = "word/_rels/document.xml.rels";
           const rels = await xml(relsN),
@@ -5486,7 +5537,7 @@
               } else if (/^\s*De acordo com o descrito/i.test(tx)) {
                 trocaP(p, /nessa data de \d{2}\/\d{2}\/\d{4}(\s+\d{2}:\d{2}\s*h)?/i, () => `nessa data de ${D} ${d.horaIni}h`);
                 if (exOk.length) trocaP(p, /\bos? técnicos? .+?(?=,? juntamente)/i, () => (exOk.length > 1 ? "os técnicos " : "o técnico ") + lista(exOk));
-                if (d.respCliente) trocaP(p, /responsabilidade d[eoa] [^.]+\./i, () => `responsabilidade de ${d.respCliente}.`);
+                if (d.respCliente) trocaP(p, new RegExp("responsabilidade d[eoa] " + TRAT + "[^.]+\\.", "i"), () => `responsabilidade ${respDe(d.respCliente)}.`);
               } else if (/\(Executante\b/i.test(tx)) {
                 if (exOk[0]) trocaP(p, /^\s*[^(]+(?=\()/, () => exOk[0] + " ");
               } else {
@@ -6207,7 +6258,8 @@
           }
           return out;
         }
-        return { ler, gerar, datas, classifica, transplanta };
+        const trat = (v) => /^\s*(Sra?|Dra?|Eng[ªa°º]?|Arq)\.?\s*$/i.test(v || ""); // só o tratamento, sem o nome
+        return { ler, gerar, datas, classifica, transplanta, endRuim, soNomes, pressDasFotos, trat };
       })();
 
       /* ==================================================================
@@ -7315,6 +7367,14 @@
           .toUpperCase()
           .replace(/\s+/g, " ")
           .trim();
+      const sdPalavras = (t) => new Set(sdNorm(t).match(/[A-Z0-9]+/g) || []);
+      function sdParecido(a, b) {
+        const x = sdPalavras(a),
+          y = sdPalavras(b),
+          c = [...x].filter((w) => y.has(w)).length,
+          num = (s) => [...s].filter((w) => /^\d+$/.test(w)).sort().join();
+        return x.size >= 5 && num(x) === num(y) && c / (x.size + y.size - c) >= 0.85;
+      }
       function sdPorRotulo(ib, io) {
         for (const k of ["c4", "c6", "c7", "c12"]) {
           const rT = (ib.rot || {})[k] || [],
@@ -7322,7 +7382,8 @@
             vO = ((io && io.val) || {})[k] || [];
           const vazio = k === "c6" || k === "c7" ? ["", "", ""] : "";
           ib.val[k] = rT.map((t) => {
-            const j = rO.findIndex((o) => sdNorm(o) === sdNorm(t));
+            let j = rO.findIndex((o) => sdNorm(o) === sdNorm(t));
+            if (j < 0) j = rO.findIndex((o) => sdParecido(o, t)); // pergunta com uma palavra a mais ou a menos (ex.: "o que houve no capítulo" x "o que no capítulo")
             return j >= 0 && vO[j] != null ? vO[j] : clone(vazio);
           });
         }
@@ -7338,7 +7399,12 @@
           if (infoVelho) {
             // documento já guardado (lido antes): as listas e textos lidos naquela vez valem mais que a releitura
             doc.val = { ...doc.val, ...(infoVelho.val || {}) };
-            ["dataAtual", "dataAnt", "horaIni", "horaFim", "exec", "resp", "respCliente", "mp", "nome", "razao", "avisoHoraLinha"].forEach((k) => infoVelho[k] != null && infoVelho[k] !== "" && (doc[k] = infoVelho[k]));
+            ["dataAtual", "dataAnt", "horaIni", "horaFim", "exec", "resp", "respCliente", "mp", "nome", "razao", "avisoHoraLinha"].forEach((k) => {
+              const v = infoVelho[k];
+              if (v == null || v === "" || (k === "respCliente" && SDAI.trat(v))) return; // "Sr" sozinho: leitura antiga cortou o nome no ponto
+              doc[k] = k === "exec" ? SDAI.soNomes(v) : v;
+            });
+            if (!(doc.val.press || []).length) doc.val.press = SDAI.pressDasFotos(infoVelho.slots);
           }
           doc.val.nctx = (doc.val.nctx || []).filter((it) => !/\[\[/.test((it || []).join(" ")));
           const t = await SDAI.transplanta(sdBuf(base), sdBuf(velho), JSZip);
@@ -7354,7 +7420,7 @@
         ])
           if (!fixas[k]) info.slots.push({ k, tit, fixa: 1 });
         if (doc) {
-          info.doc = { dataAtual: doc.dataAtual, dataAnt: doc.dataAnt, horaIni: doc.horaIni, horaFim: doc.horaFim, exec: doc.exec, resp: doc.resp, respCliente: doc.respCliente, mp: doc.mp, nome: doc.nome, razao: doc.razao, endereco: doc.endereco || "" };
+          info.doc = { dataAtual: doc.dataAtual, dataAnt: doc.dataAnt, horaIni: doc.horaIni, horaFim: doc.horaFim, exec: doc.exec, resp: doc.resp, respCliente: doc.respCliente, mp: doc.mp, nome: doc.nome, razao: doc.razao, endereco: doc.endereco || "", endAviso: doc.endAviso || "", press: (doc.val.press || []).length ? 1 : 0 };
           info.val = clone(doc.val || {});
           info.lab = clone(doc.lab || {});
           info.temCli = doc.tem;
@@ -7470,6 +7536,8 @@
           ? { data: P.data, alim: cp(P.med.alim), lacos: cp(P.med.lacos), sirenes: cp(P.med.sirenes), c6: cp(P.chk.c6), c7: cp(P.chk.c7), ac: cp(P.ev.ac) }
           : { data: baseIso, alim: cp(V.alim), lacos: cp(V.lacos), sirenes: cp(V.sirenes), c6: cp(V.c6), c7: cp(V.c7), ac: cp(V.ac) };
         const de = (k) => (P ? P.ev[k] : V[k]);
+        // pressurização é instalação fixa, como os módulos: vem do ensaio anterior para testar de novo (hora em branco)
+        const pressAnt = P && P.ev.press.length ? P.ev.press : (V.press || []).length ? V.press : P && (P.fotos.press || []).length ? SDAI.pressDasFotos([{ tit: P.leg.press && /pressuriz/i.test(P.leg.press) ? P.leg.press : "Pressurização" }]) : [];
         const n = Math.max(1, (Dd.exec || []).length),
           ex = P ? P.exec : Dd.exec || [];
         const e = {
@@ -7492,7 +7560,7 @@
           ant,
           med: { alim: ant.alim.map((r) => [r[0] || "Ok", "", ""]), lacos: ant.lacos.map(sdLinhaMed), sirenes: ant.sirenes.map(sdLinhaMed) },
           chk: P ? clone(P.chk) : { c4: cp(V.c4), c6: cp(V.c6), c7: cp(V.c7), c12: cp(V.c12) },
-          ev: { acion: [], det: [], press: [], aviso: cp(de("aviso")).map((r) => (r.length > 5 ? [...r.slice(0, 5), ""] : r)), avisoHora: "", mod: semHora(de("mod")), rep: cp(de("rep")), ac: cp(de("ac")), nc: semHora(de("nc")), nctx: cp(de("nctx")), inter: cp(de("inter")) },
+          ev: { acion: [], det: [], press: semHora(pressAnt), aviso: cp(de("aviso")).map((r) => (r.length > 5 ? [...r.slice(0, 5), ""] : r)), avisoHora: "", mod: semHora(de("mod")), rep: cp(de("rep")), ac: cp(de("ac")), nc: semHora(de("nc")), nctx: cp(de("nctx")), inter: cp(de("inter")) },
           fotos: {},
           leg: Object.fromEntries(I.slots.map((x) => [x.k, (P && P.leg[x.k]) || x.tit || ""])),
         };
@@ -7630,7 +7698,7 @@
           P(
             "press",
             "Pressurização",
-            (I.padrao ? sdLista("press", "Adicione cada painel, ventilador ou ponto da pressurização testado. A hora entra sozinha. Se o local não tem pressurização, deixe vazio.") : "") + (I.padrao || slot("press") ? sdFotos("press") : "") + pressX.map((s) => sdFotos(s.k)).join(""),
+            (I.padrao ? (I.doc && I.doc.press && e.ev.press.length ? trazida : "") + sdLista("press", (sdTemPress(e) ? "<b>Este local tem pressurização: adicione os itens testados, senão o capítulo não sai no Word.</b> " : "") + "Adicione cada painel, ventilador ou ponto da pressurização testado. A hora entra sozinha. Se o local não tem pressurização, deixe vazio.") : "") + (I.padrao || slot("press") ? sdFotos("press") : "") + pressX.map((s) => sdFotos(s.k)).join(""),
           );
         if (tem("ac")) P("ac", "Locais sem acesso", trazida + sdLista("ac", "Nenhum local sem acesso neste ensaio."));
         if (tem("nc") || tem("inter") || tem("nctx"))
@@ -7699,8 +7767,8 @@
         const hasP = S.sdB && sdSlotsTodos(S.sdB.info).some((x) => x.k === "press"),
           nP = (e.fotos.press || []).length,
           nI = (e.ev.press || []).length;
-        // vazio no documento padrão = local sem pressurização: não cobra foto
-        P.spress = nP ? ["ok", `${nP} foto(s)`] : nI || (hasP && !e.padrao) ? ["warn", "sem foto"] : ["", ""];
+        // vazio no documento padrão: cobra se o relatório anterior tinha ou se o checklist diz que o local tem pressurização
+        P.spress = nP ? ["ok", `${nP} foto(s)`] : nI || (hasP && !e.padrao) ? ["warn", "sem foto"] : sdTemPress(e) ? ["warn", "preencher"] : ["", ""];
         P.sac = ["", (e.ev.ac || []).length ? String(e.ev.ac.length) : ""];
         const nn = sdTotalNc(e);
         P.snc = [nn ? "red" : "", nn ? String(nn) : ""];
@@ -7739,9 +7807,22 @@
         return `<button type="button" class="fab" data-a="sdFabT">${S.sdFab ? "Fechar" : "Foto"}</button>${S.sdFab ? `<div class="fabp"><div class="sm"><b>Tirar foto para:</b></div>${lista.map(([k, t]) => `<label class="b">${esc(t)}${inp(k)}</label>`).join("")}</div>` : ""}`;
       }
       // o que ainda falta antes de encerrar
+      // o local tem pressurização? (relatório anterior com pressurização, ou checklist respondido "Sim")
+      function sdTemPress(e) {
+        const I = (S.sdB && S.sdB.info) || {};
+        return !!(e.padrao && ((I.doc && I.doc.press) || ((I.rot || {}).c4 || []).some((q, i) => /SISTEMA DE PRESSURIZACAO/.test(sdNorm(q)) && (e.chk.c4 || [])[i] === "S")));
+      }
+      const sdEndRuim = (e) => !!e.padrao && SDAI.endRuim((e.cli || {}).endereco);
       function sdFaltas() {
         const e = S.sd,
           r = [];
+        if (sdEndRuim(e)) r.push("endereço do cliente vazio ou com texto de teste (Início › Documento padrão)");
+        if (e.padrao && (!String(e.respCliente || "").trim() || SDAI.trat(e.respCliente))) r.push("nome do responsável do cliente incompleto (Início › Dados do simulado)");
+        if (sdTemPress(e) && !(e.ev.press || []).length && !(e.fotos.press || []).length) r.push("PRESSURIZAÇÃO vazia: o local tem, e assim o capítulo NÃO sai no Word");
+        const semH = [["mod", "módulo(s)"], ["press", "item(ns) de pressurização"]].map(([k, n]) => [(e.ev[k] || []).filter((x) => !String(x[0] || "").trim()).length, n]).filter((x) => x[0]);
+        if (semH.length) r.push(semH.map(([n, t]) => `${n} ${t}`).join(" e ") + " sem a hora do teste");
+        const semR = e.padrao ? ["c4", "c12"].reduce((n, k) => n + (e.chk[k] || []).filter((x) => !x).length, 0) + ["c6", "c7"].reduce((n, k) => n + (e.chk[k] || []).filter((x) => !x[0] && !x[2]).length, 0) : 0;
+        if (semR) r.push(`${semR} pergunta(s) do checklist sem resposta`);
         const sem = ["alim", "lacos", "sirenes"].reduce((n, k) => n + e.med[k].filter((x) => !sdTraco(x) && !String(x[k === "alim" ? 1 : 2] || "").trim()).length, 0);
         if (sem) r.push(`${sem} medição(ões) sem a tensão`);
         const SF = Object.assign({ catracas: "catracas", elev: "elevadores", repet: "repetidora" }, SD_FOTO);
@@ -7853,6 +7934,7 @@
                 `<div class="g">${fIn("sd.ant.data", "Data do ensaio anterior", { type: "date" })}</div>
     <div class="g">${fIn("sd.cli.nome", "Nome do cliente (capa e cabeçalho)")}${fIn("sd.cli.razao", "Razão social")}</div>
     <div class="g">${fIn("sd.cli.endereco", "Endereço")}</div>
+    ${sdEndRuim(e) ? '<p class="sm"><span class="chip warn">confira</span> O endereço está vazio ou com texto de teste.</p>' : (b.info.doc || {}).endAviso && (e.cli || {}).endereco === b.info.doc.endereco ? `<p class="sm"><span class="chip warn">confira</span> ${esc(b.info.doc.endAviso)}</p>` : ""}
     ${sdFotos("fachada")}${sdFotos("matriz")}
     <p class="sm">${b.info.slots.some((x) => x.k === "fachada") ? "" : "A foto da fachada veio do Word anterior. "}${b.info.slots.some((x) => x.k === "matriz") ? "" : "A matriz de causa e efeito veio do Word anterior."}</p>`,
               )

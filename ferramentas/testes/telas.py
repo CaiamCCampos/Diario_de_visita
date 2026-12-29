@@ -338,6 +338,51 @@ def simulado(nav):
     txt = " ".join(x.text or "" for x in corpo.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"))
     ok("Word: item, apêndice e fotos da pressurização", ["PAINEL PRESS TERREO" in txt, "APÊNDICE H – Pressurização" in txt, "[[F:" in txt, txt.count("Casa de maquinas") >= 1, len(list(corpo.iter("{http://schemas.openxmlformats.org/drawingml/2006/picture}pic"))) >= 2], [True, True, False, True, True])
     ok("sem erro de JavaScript", pg.erros, [])
+    word_anterior(nav, SAIDA / "simulado.docx")
+
+# Word anterior com defeitos que já apareceram em relatório de verdade: endereço de exemplo na capa, "Técnicos :" no rodapé, "Sr." antes do nome
+# e pressurização só com foto (sem tabela)
+def word_anterior(nav, arq):
+    import docx, copy, base64
+    W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    dx = docx.Document(arq)
+    def poe(raiz, de, para):
+        for p in raiz.iter(W + "p"):
+            ts = list(p.iter(W + "t")); t = "".join(x.text or "" for x in ts)
+            if de not in t or any(x is not p for x in p.iter(W + "p")): continue
+            for x in ts[1:]: x.text = ""
+            if t.index(de) and next(p.iter(W + "br"), None) is not None: ts[0].text = t[:t.index(de)]; ts[-1].text = t[t.index(de):].replace(de, para)  # nome e endereço no mesmo parágrafo, com quebra de linha
+            else: ts[0].text = t.replace(de, para)
+    b = dx.element.body
+    poe(b, "Endereço:  [ENDEREÇO]", "Endereço: Av. Xxx Teste Xxx, 10001 - Jardim Teste"); poe(b, "[ENDEREÇO]", "Rua Certa, 123 - Centro - São Paulo")
+    poe(b, "de [responsável pelo empreendimento]", "do Sr. Fulano de Tal")
+    for sec in dx.sections:
+        for h in (sec.header, sec.first_page_header, sec.even_page_header): poe(h._element, "[ENDEREÇO]", "Rua Certa, 123 - Centro - São Paulo - SP")
+        for f in (sec.footer, sec.first_page_footer, sec.even_page_footer):
+            for tr in f._element.iter(W + "tr"):
+                cs = tr.findall(W + "tc"); tx = lambda c: "".join(x.text or "" for x in c.iter(W + "t"))
+                if len(cs) == 3 and re.match(r"^MP ?\d|^MP1$|^MP000000$", tx(cs[0]).strip()):
+                    ps = cs[1].findall(W + "p"); ts = [list(p.iter(W + "t")) for p in ps]
+                    for p in ps[1:]: cs[1].remove(p)
+                    t0 = next((t for t in ts if t), None)
+                    if t0: t0[0].text = "Técnicos :"; [setattr(x, "text", "") for x in t0[1:]]
+                    n = copy.deepcopy(ps[0]); nt = list(n.iter(W + "t")); nt and setattr(nt[0], "text", "Beltrano"); cs[1].append(n)
+                    list(cs[0].iter(W + "t"))[0].text = "MP000123"; [setattr(x, "text", "") for x in list(cs[0].iter(W + "t"))[1:]]
+    for t in list(b.iter(W + "tbl")):
+        if "Acionador" in "".join(x.text or "" for x in t.find(W + "tr").iter(W + "t")): t.getparent().remove(t)
+    leg = [p for p in b.iter(W + "p") if re.match(r"^Figura", "".join(x.text or "" for x in p.iter(W + "t")).strip()) and "PRESS" in "".join(x.text or "" for x in p.iter(W + "t")).upper()]
+    for p in leg: ts = list(p.iter(W + "t")); ts[0].text = "Figura 9 Painel Pressurização central 1°SS 30/09/2026"; [setattr(x, "text", "") for x in ts[1:]]
+    novo = SAIDA / "anterior.docx"; dx.save(novo)
+    pg = abre(nav, "simulado.html?c=c2", "diario2:"); print("Simulado a partir do Word anterior")
+    pg.evaluate("(b)=>{simGoFile=new File([deB64(b)],'anterior.docx');S.simGo.mp='MP000123';S.simGo.data='2030-01-15';A.sdAnexa();1}", base64.b64encode(novo.read_bytes()).decode()); pg.wait_for_timeout(7000)
+    ok("endereço de exemplo na capa: usa o do cabeçalho e avisa", pg.evaluate("[S.sd&&S.sd.cli.endereco,/capa tinha outro/.test(S.sdB.info.doc.endAviso)]"), ["Rua Certa, 123 - Centro - São Paulo - SP", True])
+    ok("técnicos sem o rótulo do rodapé", pg.evaluate("S.sd.exec"), ["Beltrano"])
+    ok("responsável do cliente com o nome inteiro", pg.evaluate("S.sd.respCliente"), "Sr. Fulano de Tal")
+    ok("pressurização só com foto no Word anterior vem como item para testar", pg.evaluate("[S.sd.ev.press,sdProg().spress]"), [[["", "", "", "", "", "Painel Pressurização central", "1°SS"]], ["warn", "sem foto"]])
+    pg.evaluate("S.sd.ev.press=[];S.sd.cli.endereco='Av. Xxx Teste, 1';render()")
+    ok("sem pressurização ou com endereço de teste: avisa antes de gerar", pg.evaluate("[sdFaltas().some(x=>/PRESSURIZAÇÃO vazia/.test(x)),sdFaltas().some(x=>/endereço do cliente/.test(x)),sdProg().spress[1]]"), [True, True, "preencher"])
+    ok("pergunta do checklist com uma palavra a mais ainda casa", pg.evaluate("[sdParecido('Houve alguma alteração no SDAI (se houve, detalhar o que houve no capítulo 7).','Houve alguma alteração no SDAI (se houve, detalhar o que no capítulo 7).'),sdParecido('Houve alguma alteração no SDAI (se houve, detalhar o que no capítulo 7).','Houve alguma alteração do ambiente protegido (se houve, detalhar o que no capítulo 6).')]"), [True, False])
+    ok("sem erro de JavaScript (Word anterior)", pg.erros, []); pg.context.close()
 
 # nada passa da largura da tela e todo texto tem contraste para ler (as duas coisas em celular, tablet e computador)
 MEDE = """() => {
@@ -549,7 +594,10 @@ def atualizar(nav):
     pg.context.route("**/inventario.html?atual*", lambda r: r.fulfill(body='<script src="inventario.js?v=nova123"></script>', content_type="text/html"))
     pg.reload(); pg.wait_for_timeout(10000)
     ok("avisa que há versão nova", pg.is_visible("#avisoversao"))
-    ok("sem erro (inventário)", pg.erros, []); pg.context.close()
+    ok("sem erro (inventário)", pg.erros, [])
+    outra = pg.context.new_page(); outra.goto(f"http://localhost:{PORTA}/index.html"); outra.wait_for_timeout(600)
+    duas = pg.evaluate("unicaAba()"); outra.close(); pg.wait_for_timeout(300)
+    ok("cópia local só é apagada quando esta é a única aba aberta", [duas, pg.evaluate("unicaAba()")], [False, True]); pg.context.close()
 
 srv = subprocess.Popen([sys.executable, "-m", "http.server", str(PORTA), "-d", str(RAIZ)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(0.8)

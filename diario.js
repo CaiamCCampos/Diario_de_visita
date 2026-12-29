@@ -287,7 +287,7 @@
       };
       async function apagaCopiaLocal(apaga) {
         try {
-          if (localStorage.getItem("diario:limpar") !== "1") return;
+          if (localStorage.getItem("diario:limpar") !== "1" || !(await window.unicaAba())) return; // com outra aba aberta, apagar derrubaria a conexão dela
           await apaga();
           localStorage.removeItem("diario:limpar");
         } catch (e) {
