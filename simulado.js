@@ -199,6 +199,7 @@
             .filter((d) => ok(d, f, v))
             .map(clone);
         const notify = (c) => subs.filter((s) => s.col === c).forEach((s) => s.fire());
+        window.addEventListener("storage", (e) => e.key && e.key.startsWith("diario2:") && notify(e.key.slice(8))); // outra aba gravou
         // arquivos dos simulados não cabem no localStorage: no modo local ficam no IndexedDB
         const arq = (modo, fn) =>
           new Promise((ok, no) => {
@@ -231,6 +232,16 @@
             o[id] = clone(data);
             write(c, o);
             notify(c);
+          },
+          async atualiza(c, id, fn) {
+            const o = read(c);
+            if (!o[id]) return false;
+            const d = clone(o[id]);
+            if (fn(d) === false) return false;
+            o[id] = clone(d);
+            write(c, o);
+            notify(c);
+            return true;
           },
           async del(c, id) {
             if (c === SIMARQ || c === SDGRANDE) return arq("readwrite", (s) => s.delete(id));
@@ -348,6 +359,18 @@
           async set(c, id, data) {
             await fsM.setDoc(fsM.doc(db, c, id), clone(data));
           },
+          // lê, altera e grava numa operação só: se outro aparelho salvou no meio, o Firestore refaz com a versão nova
+          async atualiza(c, id, fn) {
+            const ref = fsM.doc(db, c, id);
+            return fsM.runTransaction(db, async (t) => {
+              const s = await t.get(ref);
+              if (!s.exists()) return false;
+              const d = clone(s.data());
+              if (fn(d) === false) return false;
+              t.set(ref, d);
+              return true;
+            });
+          },
           async del(c, id) {
             await fsM.deleteDoc(fsM.doc(db, c, id));
           },
@@ -411,12 +434,15 @@
       }
 
       /* ---- gravação com indicador "Salvando…/Salvo" e salvamento adiado ---- */
-      let gravando = 0;
+      let gravando = 0,
+        sdFalta = false; // simulado com alterações guardadas só neste aparelho (sem sinal): sdSalvaEnsaio tenta de novo sozinho
       const timers = {},
         fns = {};
       let gravIni = 0;
       const saveLabel = () =>
-        !navigator.onLine && !(gravando || Object.keys(timers).length)
+        sdFalta && !gravando
+          ? "Guardado no aparelho, por enviar"
+          : !navigator.onLine && !(gravando || Object.keys(timers).length)
           ? "Sem internet"
           : gravando || Object.keys(timers).length
           ? !navigator.onLine
@@ -1098,7 +1124,7 @@
         const eqs = false ? `<label class="heq">Equipe<select id="eqsel"><option value="">Todas</option>${S.eq.map((e) => `<option value="${esc(e.id)}"${e.id === S.eqSel ? " selected" : ""}>${esc(e.nome)}</option>`).join("")}</select></label>` : "";
         return `<header class="hnew"><button class="burger" data-a="menuT" aria-label="Menu">&#9776;</button><img src="logo-branca.png" class="logo" alt="Controller BMS"><h1 class="tela">Simulado SDAI</h1>
   <div class="hdir">${DB.mode === "firebase" ? '<button class="b o s hsair" data-a="logout">Sair</button>' : '<span class="chip warn">modo local</span>'}
-  <div class="hinfo"><span id="savestat" class="chip ok">${saveLabel()}</span>${eqs}</div></div></header>`;
+  <div class="hinfo"><span id="savestat" class="chip ok">${saveLabel()}</span><button class="b o s hatual" data-atualiza title="Salva tudo e recarrega com a versão mais nova">Atualizar</button>${eqs}</div></div></header>`;
       }
       function vHeader() {
         // linha de cima: logo à esquerda e botão Sair fixo à direita; embaixo: quem está logado e o estado de gravação
@@ -3061,6 +3087,26 @@
           if (uid === undefined) return;
           if (e.target.open) S.userAberto = uid;
           else if (S.userAberto === uid) S.userAberto = "";
+        },
+        true,
+      );
+      // câmera/galeria: enquanto ela está aberta a tela pode ser redesenhada (sinal que voltou, dado do outro aparelho) e o campo original sai da página.
+      // Ouvindo o próprio campo, a foto chega do mesmo jeito, e no item certo.
+      document.addEventListener(
+        "click",
+        (e) => {
+          const f = e.target;
+          if (!f || f.type !== "file" || !f.dataset.sdfoto || !S.sd) return;
+          f._cod = sdDonoFoto(S.sd, f.dataset.sdfoto, f.dataset.sddev);
+          if (f._ouve) return;
+          f._ouve = 1;
+          f.addEventListener("change", (ev) => {
+            ev.stopPropagation();
+            const fs = Array.from(f.files || []);
+            f.value = "";
+            S.sdFab = false;
+            sdFotoAdd(f.dataset.sdfoto, fs, "gal" in f.dataset, { cod: f._cod });
+          });
         },
         true,
       );
@@ -6210,27 +6256,212 @@
 
       /* ---- ensaio <-> documento do banco (o conteúdo vai como texto: o Firestore não aceita lista dentro de lista) ---- */
       const SD_TOPO = ["id", "clienteId", "equipeId", "mp", "status", "data", "autorId", "autorNome", "criadoEm", "encerradoEm", "encerradoPor"];
-      // antes de gravar, junta as fotos que outro aparelho/aba já gravou (ex.: celular tirando foto e computador aberto ao mesmo tempo):
-      // assim uma tela aberta há mais tempo nunca apaga as fotos tiradas em outra. Foto apagada com o × não volta.
-      const sdFotoApagadas = new Set();
-      async function sdSalvaEnsaio(e) {
+      /* ---- dois aparelhos no mesmo simulado (regras em junta.js) ----
+         sdBase = última versão em comum com o banco; sdRemoto = a mais nova que veio do banco.
+         Salvar lê o banco, junta e grava numa operação só. Sem sinal, o que falta enviar fica no aparelho (localStorage) e vai depois. */
+      const sdIdDe = new WeakMap(); // item da lista -> código (vai para e.rid)
+      let sdBase = null,
+        sdRemoto = null,
+        sdFila = Promise.resolve(),
+        sdSolto = null,
+        sdTecla = 0,
+        sdSeq = 0,
+        sdCriando = Promise.resolve();
+      const sdVers = new Map(), // versões já vistas (rev -> conteúdo): ajuda a entender o que foi gravado por um aparelho com o programa antigo
+        sdRev = (r) => +(r && r.rev) || 0;
+      function sdViu(r) {
+        if (!sdVers.has(sdRev(r))) sdVers.set(sdRev(r), r);
+        if (sdVers.size > 40) sdVers.delete([...sdVers.keys()][5]);
+        return r;
+      }
+      function sdIds(e) {
+        for (const k of JUNTA.LISTAS) JUNTA.ids(e, k, (e.ev[k] || []).length).forEach((id, i) => sdIdDe.set(e.ev[k][i], id));
+        for (const k of JUNTA.MED) JUNTA.ids(e, k, (e.med[k] || []).length).forEach((id, i) => sdIdDe.set(e.med[k][i], id));
+      }
+      const sdPlano = (e) => {
+        const cod = (l) => (l || []).map((r) => sdIdDe.get(r) || (sdIdDe.set(r, uid()), sdIdDe.get(r)));
+        const rid = Object.fromEntries([...JUNTA.LISTAS.map((k) => [k, cod(e.ev[k])]), ...JUNTA.MED.map((k) => [k, cod(e.med[k])])]);
+        return clone({ ...e, rid, fotosDel: e.fotosDel || [] });
+      };
+      function sdApagaFoto(e, id) {
+        e.fotosDel = [...new Set([...(e.fotosDel || []), id])];
+      }
+      // item a que a foto pertence, pelo código (a posição pode mudar enquanto a câmera está aberta)
+      const sdListaFoto = (e, k) => (SD_MEDK.includes(k) ? e.med[k] : e.ev[SD_FOTO_EV[k]]);
+      function sdDonoFoto(e, k, i) {
+        if (i == null || i === "") return "";
+        const l = sdListaFoto(e, k),
+          r = l && l[+i];
+        if (!l) return "#" + i;
+        if (r && !sdIdDe.has(r)) sdIdDe.set(r, uid());
+        return r ? sdIdDe.get(r) : "";
+      }
+      function sdPosDono(e, k, cod) {
+        if (!cod) return "";
+        if (cod[0] === "#") return cod.slice(1);
+        const i = (sdListaFoto(e, k) || []).findIndex((r) => sdIdDe.get(r) === cod);
+        return i < 0 ? "" : String(i);
+      }
+      const sdDoBanco = (d) => sdPlano(sdDeDoc(d));
+      const sdChaveFalta = (id) => "sdpend:" + id;
+      function sdGuardaFalta(id, v) {
         try {
-          const rem = await DB.get("sdaiEnsaios", e.id);
-          const rf = rem && rem.json ? JSON.parse(rem.json).fotos || {} : {};
-          const tem = new Set(Object.values(e.fotos || {}).flat().map((f) => f.id));
-          let novas = 0;
-          for (const [k, l] of Object.entries(rf))
-            for (const f of l || [])
-              if (f && f.id && !tem.has(f.id) && !sdFotoApagadas.has(f.id)) {
-                (e.fotos[k] = e.fotos[k] || []).push(f);
-                tem.add(f.id);
-                novas++;
-              }
-          if (novas && S.sd === e) render();
+          v ? localStorage.setItem(sdChaveFalta(id), JSON.stringify(v)) : localStorage.removeItem(sdChaveFalta(id));
+          return true;
         } catch (x) {
-          console.error(x);
+          return false;
         }
-        return gravar("sdaiEnsaios", e.id, sdDoc(e));
+      }
+      // passa o ensaio aberto a acompanhar o banco (d = documento de lá); recupera o que ficou por enviar neste aparelho
+      function sdAcompanha(e, d) {
+        sdBase = d ? sdDoBanco(d) : sdPlano(e);
+        sdRemoto = sdBase;
+        sdVers.clear();
+        sdViu(sdBase);
+        let falta = null;
+        try {
+          falta = JSON.parse(localStorage.getItem(sdChaveFalta(e.id)) || "null");
+        } catch (x) {}
+        if (falta && falta.meu) {
+          sdTroca(e, JUNTA.junta(falta.base, falta.meu, sdPlano(e)));
+          sdSalvaEnsaio(e);
+        }
+        if (sdSolto) sdSolto();
+        sdSolto = DB.listen("sdaiEnsaios", fCli(S.sdCli), null, (l) => {
+          const x = l.find((y) => y.id === e.id);
+          if (!x || S.sd !== e) return;
+          const r = sdDoBanco(x);
+          if (sdRev(r) < sdRev(sdRemoto)) {
+            // número menor que o já visto: cópia atrasada, ou outro aparelho com o programa antigo gravou por cima. Salvar resolve: lê o que está lá e junta
+            if (!sdVers.has(sdRev(r)) || !JUNTA.mesmo(sdVers.get(sdRev(r)), r)) later("sd:" + e.id, () => sdSalvaEnsaio(e));
+            return;
+          }
+          sdRemoto = sdViu(r);
+          sdAplica();
+        });
+      }
+      function sdTroca(e, novo) {
+        Object.keys(e).forEach((k) => delete e[k]);
+        Object.assign(e, clone(novo));
+        sdIds(e);
+      }
+      // traz para a tela o que o outro aparelho escreveu; espera a pessoa parar de digitar (trocar a tela no meio atrapalharia)
+      function sdAplica(ja) {
+        clearTimeout(sdAplica.t);
+        const e = S.sd;
+        if (!e || !sdRemoto || sdRemoto === sdBase || sdRemoto.id !== e.id) return;
+        const el = document.activeElement,
+          digita = !!(el && el.closest && el.closest(".painel") && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !/^(checkbox|radio|file)$/.test(el.type || "") && Date.now() - sdTecla < (window.matchMedia("(min-width: 900px)").matches ? 5000 : 30000)); // no celular, trocar a tela fecha o teclado
+        if (!ja && (digita || timers["sd:" + e.id])) {
+          sdAplica.t = setTimeout(sdAplica, 1000);
+          return;
+        }
+        const antes = sdPlano(e),
+          novo = JUNTA.junta(sdBase, antes, sdRemoto);
+        sdBase = sdRemoto;
+        if (JUNTA.mesmo(novo, antes)) {
+          e.rev = novo.rev;
+          return;
+        }
+        sdTroca(e, novo);
+        const p = el && el.dataset && el.dataset.p,
+          v = el && el.value;
+        render();
+        const n = p && Array.from(document.querySelectorAll(".painel [data-p]")).find((x) => x.dataset.p === p);
+        if (n && n.value === v && window.matchMedia("(min-width: 900px)").matches) n.focus({ preventScroll: true });
+        toast("Atualizado com o que foi feito no outro aparelho");
+      }
+      document.addEventListener("input", () => (sdTecla = Date.now()), true);
+      const SD_SEM_REDE = /unavailable|deadline|network|sem resposta|offline|failed to get document|aborted|internal|cancelled/i;
+      function sdSalvaEnsaio(e) {
+        if (!sdBase || sdBase.id !== e.id) return gravar("sdaiEnsaios", e.id, sdDoc(sdPlano(e)));
+        sdSeq++;
+        sdGuardaFalta(e.id, { base: sdBase, meu: sdPlano(e), clienteId: e.clienteId, cliente: (S.sdCli && S.sdCli.unidade) || "", ts: Date.now() });
+        if (!gravando) gravIni = Date.now();
+        gravando++;
+        showSave();
+        const p = (sdFila = sdFila.then(() => sdEnvia(e))).finally(() => {
+          gravando--;
+          if (!gravando) gravIni = 0;
+          showSave();
+          gravPend.delete(p);
+        });
+        gravPend.add(p);
+        return p;
+      }
+      async function sdEnvia(e) {
+        clearTimeout(sdEnvia.t);
+        try {
+          await sdCriando;
+          if (S.sd !== e) return false; // saiu deste simulado: o que faltava está guardado e volta quando ele for aberto
+          const base = sdBase,
+            meu = sdPlano(e),
+            seq = sdSeq;
+          let junto = null,
+            igual = false;
+          if (navigator.onLine === false && DB.mode === "firebase") throw Object.assign(new Error("offline"), { code: "unavailable" });
+          const envia = () =>
+            comLimite(
+              DB.atualiza("sdaiEnsaios", e.id, (d) => {
+                const lido = sdDoBanco(d),
+                  velho = sdRev(lido) < sdRev(sdRemoto); // gravado por cima por um aparelho com o programa antigo
+                junto = velho ? JUNTA.junta(sdVers.get(sdRev(lido)) || {}, JUNTA.junta(base, meu, sdRemoto), lido) : JUNTA.junta(base, meu, lido);
+                junto.id = e.id;
+                igual = !velho && JUNTA.mesmo(junto, lido) && junto.fotosDel.length === (lido.fotosDel || []).length;
+                if (!velho) sdViu(lido);
+                if (igual) return false; // nada novo para gravar
+                junto.rev = Math.max(sdRev(lido), sdRev(sdRemoto)) + 1;
+                const n = sdDoc(junto);
+                Object.keys(d).forEach((k) => delete d[k]);
+                Object.assign(d, n);
+              }),
+              15000,
+            );
+          let ok = (await envia()) || igual;
+          if (!ok && DB.tudoEnviado) {
+            // criado sem sinal e ainda a caminho do banco
+            await DB.tudoEnviado(8000);
+            ok = (await envia()) || igual;
+          }
+          if (!ok) {
+            toast("Este simulado foi excluído em outro aparelho.");
+            return false;
+          }
+          sdFalta = false;
+          if (sdSeq === seq) sdGuardaFalta(e.id, null); // nada novo escrito enquanto enviava
+          if (S.sd !== e) return true;
+          if (sdBase === base) sdBase = meu; // daqui para a frente, o que mudar nesta tela é comparado com o que acabou de ser enviado
+          if (sdRev(sdRemoto) <= sdRev(junto)) sdRemoto = sdViu(junto);
+          sdAplica();
+          return true;
+        } catch (x) {
+          console.warn("simulado", x.code || x.message);
+          sdFalta = true;
+          if (!SD_SEM_REDE.test((x.code || "") + " " + (x.message || ""))) toast("Ainda não consegui salvar no banco (" + (x.code || x.message) + "). Está guardado neste aparelho e vou tentar de novo.");
+          sdEnvia.t = setTimeout(() => S.sd === e && sdSalvaEnsaio(e), 15000);
+          return false;
+        }
+      }
+      window.addEventListener("online", () => sdFalta && S.sd && sdSalvaEnsaio(S.sd));
+      // envia o que falta e traz o que o outro aparelho fez (antes de gerar o Word, de encerrar e de atualizar a página)
+      async function sdSincroniza(ms = 40000) {
+        const e = S.sd;
+        if (!e) return true;
+        const falta0 = sdFalta && !timers["sd:" + e.id];
+        flushAll();
+        if (falta0) sdSalvaEnsaio(e);
+        const foi = await Promise.race([sdFila.then(() => true), sleep(ms).then(() => false)]);
+        if (!sdBase || sdBase.id !== e.id) return true;
+        if (!foi || sdFalta) return false;
+        try {
+          const d = await comLimite(DB.get("sdaiEnsaios", e.id), Math.min(ms, 10000));
+          const r = d && sdDoBanco(d);
+          if (r && sdRev(r) >= sdRev(sdRemoto)) sdRemoto = sdViu(r);
+          sdAplica(true);
+        } catch (x) {
+          console.warn("simulado", x.code || x.message);
+        }
+        return !sdFalta;
       }
       function sdDoc(e) {
         const d = {},
@@ -6260,8 +6491,8 @@
           e.ant[k] = e.ant[k] || [];
         }
         for (const k of ["acion", "det", "aviso", "mod", "rep", "press", "ac", "nc", "inter", "nctx", "intx"]) e.ev[k] = e.ev[k] || [];
-        e.ev.nctx.forEach((it) => it && !it[2] && (it[2] = uid()));
-        e.ev.intx.forEach((it) => it && !it[2] && (it[2] = uid()));
+        for (const k of ["nctx", "intx"]) e.ev[k].forEach((it, i) => it && !it[2] && (it[2] = "g" + i)); // igual em todos os aparelhos
+        sdIds(e);
         if (e.padrao) {
           e.lab = e.lab || {};
           e.cli = e.cli || {};
@@ -6407,7 +6638,9 @@
       }
       async function sdFotoAdd(k, arquivos, galeria, dev) {
         const e = S.sd;
-        if (!e || !sdEditavel() || !arquivos.length) return;
+        if (!e || !arquivos.length) return;
+        if (!sdEditavel()) return toast("Este simulado está encerrado: a foto não foi guardada. Reabra o simulado e escolha a foto pela Galeria.");
+        const dono = dev && dev.cod !== undefined ? dev.cod : sdDonoFoto(e, k, dev);
         let falhas = 0;
         for (const f of arquivos) {
           try {
@@ -6415,8 +6648,9 @@
               id = "f_" + e.id + "_" + uid();
             if (S.sd !== e) return; // saiu do ensaio no meio do caminho
             sdPoeFoto(id, r.bytes);
-            (e.fotos[k] = e.fotos[k] || []).push({ id, w: r.w, h: r.h, med: sdMedPadrao(k), dev: dev != null && dev !== "" ? String(dev) : "", hora: (S.sdHora && S.sdHora[k]) || (galeria && f.lastModified ? horaDe(new Date(f.lastModified)) : horaAgora()) });
+            (e.fotos[k] = e.fotos[k] || []).push({ id, w: r.w, h: r.h, med: sdMedPadrao(k), dev: sdPosDono(e, k, dono), hora: (S.sdHora && S.sdHora[k]) || (galeria && f.lastModified ? horaDe(new Date(f.lastModified)) : horaAgora()) });
             gravar(SDGRANDE, id, { id, tipo: "foto", ensaioId: e.id, clienteId: e.clienteId, equipeId: e.equipeId || "", b64: paraB64(r.bytes), criadoEm: Date.now() });
+            afterChange("sd"); // uma a uma: se o app fechar no meio, as que já entraram estão na lista
           } catch (err) {
             console.error(err);
             falhas++;
@@ -7046,7 +7280,10 @@
           if (S.sd) {
             sdLimpaFotos(S.sd.id);
             abrePadrao();
-            go("sini");
+            if (!novo) sdAcompanha(S.sd, and);
+            const volta = ATUALIZA.volta("simulado", cid);
+            if (volta && volta.ab) Object.assign(S.ab, volta.ab);
+            go(volta && VIEWS[volta.view] ? volta.view : "sini");
             lib("jszip").catch(() => {});
             if (novo) toast("Documento lido. As datas já foram atualizadas.");
           } else render();
@@ -7288,8 +7525,10 @@
             e.chk[k] = Array.from({ length: nR }, (_, i) => (e.chk[k] || [])[i] ?? clone(vz));
           }
         }
-        gravar("sdaiEnsaios", e.id, sdDoc(e));
-        S.sdl = [sdDoc(e), ...S.sdl];
+        const d0 = sdDoc(sdPlano(e));
+        sdCriando = gravar("sdaiEnsaios", e.id, d0);
+        S.sdl = [d0, ...S.sdl];
+        sdAcompanha(e, d0);
         return e;
       }
 
@@ -7322,6 +7561,7 @@
         if (!e || !c || !b) return;
         try {
           toast("Gerando o Word…");
+          await sdSincroniza(6000);
           const { out, faltou, nome } = await sdGera(e, c, b);
           S.sdDatas = await SDAI.datas(out, JSZip);
           baixar(new Blob([out], { type: DOCX }), previa ? nome.replace(/\.docx$/, "_PREVIA.docx") : nome);
@@ -7891,7 +8131,7 @@
           e.fotos[k] = (e.fotos[k] || [])
             .filter((f) => {
               if (String(f.dev) !== String(i)) return true;
-              sdFotoApagadas.add(f.id);
+              sdApagaFoto(e, f.id);
               return false;
             })
             .map((f) => (f.dev !== "" && f.dev != null && +f.dev > i ? { ...f, dev: String(+f.dev - 1) } : f));
@@ -7945,7 +8185,7 @@
             f = e && (e.fotos[k] || [])[+el.dataset.i];
           if (!sdEditavel() || !f || !confirm("Remover esta foto?")) return;
           e.fotos[k].splice(+el.dataset.i, 1);
-          sdFotoApagadas.add(f.id);
+          sdApagaFoto(e, f.id);
           const m = sdFotoMem.get(f.id);
           if (m) {
             URL.revokeObjectURL(m.url);
@@ -8016,8 +8256,8 @@
           const falta = sdFaltas();
           if (!confirm((falta.length ? "Ainda falta:\n- " + falta.join("\n- ") + "\n\n" : "") + 'Encerrar o simulado?\nO Word fica guardado na aba Simulados do diário e os valores de hoje passam a ser o "ensaio anterior" do próximo.')) return;
           try {
-            flushAll();
             toast("Gerando e guardando o Word…");
+            if (!(await sdSincroniza())) return toast("Sem conexão com o banco: não encerrei para não deixar nada de fora. Tente de novo quando o topo mostrar \"Salvo\".");
             e.simId = await sdGuardaNoDiario(e, S.sdCli, S.sdB);
             e.status = "encerrado";
             e.encerradoEm = Date.now();
@@ -8063,12 +8303,24 @@
           Object.values(e.fotos).flat().forEach((f) => DB.del(SDGRANDE, f.id).catch(console.error));
           DB.del("sdaiEnsaios", e.id).catch((x) => toast("Erro ao excluir: " + (x.code || x.message)));
           S.sdl = S.sdl.filter((x) => x.id !== e.id);
+          if (sdSolto) sdSolto();
+          sdSolto = sdBase = sdRemoto = null;
+          sdFalta = false;
+          sdGuardaFalta(e.id, null);
           S.sd = null;
           S.sdDatas = null;
           go("home");
         },
       });
 
+      // botão Atualizar (atualiza.js): só recarrega depois de enviar tudo
+      ATUALIZA.antes = async () => {
+        const ok = await sdSincroniza();
+        if (S.sd) ATUALIZA.guarda("simulado", S.sd.clienteId, { view: S.view, ab: S.ab });
+        if (!ok) return "O que você preencheu está guardado neste aparelho, mas ainda não foi enviado. Espere o topo mostrar “Salvo” e toque de novo.";
+        if (DB.tudoEnviado && !(await DB.tudoEnviado(10000))) return "Ainda enviando fotos. Espere um pouco e toque de novo.";
+        return "";
+      };
       boot();
 
       // Corretor ortográfico (pt-BR) em todos os campos de texto, inclusive os criados depois

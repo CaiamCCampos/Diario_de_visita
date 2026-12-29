@@ -870,6 +870,36 @@ header .heq select {
 header .hsair {
   margin: 0;
 }
+header .hatual {
+  margin: 0;
+}
+.temversao header .hatual {
+  border-color: var(--r);
+  color: var(--r);
+}
+#avisoversao {
+  position: fixed;
+  left: 50%;
+  top: 12px;
+  z-index: 90;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 10px 14px;
+  border: 1px solid var(--lc);
+  border-radius: 10px;
+  background: var(--sup);
+  color: var(--t);
+  box-shadow: 0 8px 28px rgba(20, 24, 30, 0.22);
+  font-size: 14px;
+}
+#avisoversao .b {
+  margin: 0;
+  flex: none;
+}
 .burger {
   display: none;
 }
@@ -1929,6 +1959,9 @@ summary:has(.vis) {
   header .heq {
     font-size: 0;
     gap: 0;
+  }
+  header .hatual + .heq select {
+    width: 92px;
   }
   header .heq select {
     min-width: 104px;

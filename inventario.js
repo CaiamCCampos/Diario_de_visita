@@ -1306,7 +1306,11 @@
         iniciaInatividade();
         S.ready = true;
         const p = new URLSearchParams(location.search).get("c");
-        if (p) abreCliente(p);
+        const volta = ATUALIZA.volta("inventario");
+        if (volta && volta.cliId) {
+          abreCliente(volta.cliId);
+          S.aba = volta.aba || "";
+        } else if (p) abreCliente(p);
         else render();
       }
       function escutaBase() {
@@ -1416,7 +1420,7 @@
           : "";
         return `<header class="hnew"><button class="burger" data-a="menuT" aria-label="Menu">&#9776;</button><img src="logo-branca.png" class="logo" alt="Controller BMS"><h1 class="tela">${S.view === "importar" ? "Importar planilha" : "Inventário"}</h1>
   <div class="hdir">${DB.mode === "firebase" ? '<button class="b o s hsair" data-a="sair">Sair</button>' : '<span class="chip warn">modo local</span>'}
-  <div class="hinfo"><span id="savestat" class="chip ok">Salvo</span>${eqs}</div></div></header>`;
+  <div class="hinfo"><span id="savestat" class="chip ok">Salvo</span><button class="b o s hatual" data-atualiza title="Salva tudo e recarrega com a versão mais nova">Atualizar</button>${eqs}</div></div></header>`;
       }
       function vNav() {
         const t = [["lista", "Inventários"], ...(pode("inv.importar") ? [["importar", "Importar planilha"]] : [])];
@@ -4476,4 +4480,10 @@
         toast("Planilha gerada");
       }
 
+      ATUALIZA.antes = async () => {
+        if ((S.novo || S.novoProb || S.imp || S.aberto) && !confirm("O que estiver digitado nesta tela e ainda não foi salvo será perdido. Atualizar mesmo assim?")) return null;
+        if (gravando || (DB.tudoEnviado && !(await DB.tudoEnviado(8000)))) return "Ainda estou enviando o que você salvou. Espere um pouco e toque de novo.";
+        ATUALIZA.guarda("inventario", "", { cliId: S.view === "cliente" ? S.cliId : "", aba: S.aba });
+        return "";
+      };
       boot();

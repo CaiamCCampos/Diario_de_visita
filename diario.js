@@ -1107,6 +1107,17 @@
           DB.audit("entrou", "sessao", S.user.uid);
         }
         render();
+        voltaTela(ATUALIZA.volta("diario"));
+      }
+      // depois do botão Atualizar: abre de novo a visita ou o cliente em que a pessoa estava
+      async function voltaTela(v) {
+        if (!v) return;
+        if (v.view === "visita" && v.visita) return openVisit(v.visita);
+        if (v.view !== "cliente" || !v.cli) return;
+        for (let i = 0; i < 40 && S.view === "home"; i++) {
+          if (S.clientes.some((c) => c.id === v.cli)) return openCli(v.cli, v.tab || "dados");
+          await sleep(200);
+        }
       }
       function ouvir() {
         pararListeners();
@@ -1235,7 +1246,7 @@
         const eqs = S.me.papel === "admin" ? `<label class="heq">Equipe<select id="eqsel"><option value="">Todas</option>${S.eq.map((e) => `<option value="${esc(e.id)}"${e.id === S.eqSel ? " selected" : ""}>${esc(e.nome)}</option>`).join("")}</select></label>` : "";
         return `<header class="hnew"><button class="burger" data-a="menuT" aria-label="Menu">&#9776;</button><img src="logo-branca.png" class="logo" alt="Controller BMS"><h1 class="tela">${TITULO[S.view] || ""}</h1>
   <div class="hdir">${DB.mode === "firebase" ? '<button class="b o s hsair" data-a="logout">Sair</button>' : '<span class="chip warn">modo local</span>'}
-  <div class="hinfo"><span id="savestat" class="chip ok">${saveLabel()}</span>${eqs}</div></div></header>`;
+  <div class="hinfo"><span id="savestat" class="chip ok">${saveLabel()}</span><button class="b o s hatual" data-atualiza title="Salva tudo e recarrega com a versão mais nova">Atualizar</button>${eqs}</div></div></header>`;
       }
       function vUserBox() {
         const eq = S.me.equipeId ? " · " + eqNome(S.me.equipeId) : "";
@@ -6119,6 +6130,14 @@
         baixar(await d.Packer.toBlob(doc), `${nome}_Visita_Tecnica${prev ? "" : "_Corretiva"}_${bd(sn.data).replace(/\//g, "_")}.docx`);
       }
 
+      // botão Atualizar (atualiza.js): só recarrega depois de enviar tudo
+      ATUALIZA.antes = async () => {
+        flushAll();
+        await Promise.race([Promise.all([...gravPend]), sleep(8000)]);
+        if (gravPend.size || (DB.tudoEnviado && !(await DB.tudoEnviado(8000)))) return "Ainda não enviei tudo (está guardado neste aparelho). Espere o topo mostrar “Salvo” e toque de novo.";
+        ATUALIZA.guarda("diario", "", { view: S.view, visita: S.view === "visita" && S.visit ? S.visit.id : "", cli: S.view === "cliente" && S.cli ? S.cli.id : "", tab: S.tab });
+        return "";
+      };
       boot();
 
       // Corretor ortográfico (pt-BR) em todos os campos de texto, inclusive os criados depois

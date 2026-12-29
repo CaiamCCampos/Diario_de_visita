@@ -322,9 +322,9 @@ def simulado(nav):
     ok("foto do item e foto geral", pg.evaluate("[S.sd.fotos.press.map(f=>f.dev),sdProg().spress]"), [["0", ""], ["ok", "2 foto(s)"]])
     # ensaio aberto antes da correção (sem a lista): recarregar abre com tudo e com a lista disponível
     pg.evaluate("(async()=>{const d=await DB.get('sdaiEnsaios',S.sd.id);const j=JSON.parse(d.json);window._f=JSON.stringify(j.fotos)})()"); pg.wait_for_timeout(1500)
-    antes = pg.evaluate("JSON.stringify([S.sd.fotos,S.sd.ev.press])")
+    antes = pg.evaluate("JSON.stringify([Object.entries(S.sd.fotos).filter(x=>x[1].length).map(([k,l])=>[k,l.map(f=>[f.id,f.w,f.h,f.med,f.dev,f.hora])]),S.sd.ev.press])")
     pg.reload(); pg.wait_for_timeout(2500)
-    ok("recarregar não perde item nem foto", pg.evaluate("JSON.stringify([S.sd.fotos,S.sd.ev.press])"), antes)
+    ok("recarregar não perde item nem foto", pg.evaluate("JSON.stringify([Object.entries(S.sd.fotos).filter(x=>x[1].length).map(([k,l])=>[k,l.map(f=>[f.id,f.w,f.h,f.med,f.dev,f.hora])]),S.sd.ev.press])"), antes)
     ok("ensaio antigo, gravado sem a lista, abre igual", pg.evaluate("(()=>{const d=sdDoc(S.sd);const j=JSON.parse(d.json);delete j.ev.press;const e=sdDeDoc({...d,json:JSON.stringify(j)});return [e.ev.press.length,JSON.stringify(e.fotos)===JSON.stringify(S.sd.fotos)]})()"), [0, True])
     for v in ["sini", "smed", "spont", "schk", "spress", "sac", "snc"]:
         pg.evaluate(f"go('{v}')"); pg.wait_for_timeout(120)
@@ -452,12 +452,111 @@ def seguranca(nav):
         ok(f"ataque em {nome}", entrou, [])
     DADOS = json.loads(puro)
 
+# celular e computador no mesmo simulado, ao mesmo tempo (duas páginas com o mesmo banco local)
+def dois(nav):
+    P = "diario2:"; img = str(RAIZ / "logo.png")
+    pc = abre(nav, "simulado.html?c=c1", P)
+    print("Dois aparelhos no mesmo simulado")
+    pc.evaluate("A.sdZero()"); pc.wait_for_timeout(2500)
+    cel = pc.context.new_page(); cel.set_viewport_size({"width": 390, "height": 800}); cel.erros = []
+    cel.on("pageerror", lambda e: cel.erros.append(str(e))); cel.on("dialog", lambda x: x.accept())
+    cel.goto(f"http://localhost:{PORTA}/simulado.html?c=c1"); cel.wait_for_timeout(1800)
+    ok("o celular abre o mesmo simulado", cel.evaluate("S.sd&&S.sd.id"), pc.evaluate("S.sd.id"))
+    ver = lambda pg: pg.evaluate("""[S.sd.resp,S.sd.ev.acion.map(r=>r[5]),Object.entries(S.sd.fotos).filter(x=>x[1].length).map(([k,l])=>[k,l.map(f=>f.dev)])]""")
+    banco = lambda: pc.evaluate("DB.get('sdaiEnsaios',S.sd.id).then(d=>{const e=sdDeDoc(d);return [e.resp,e.ev.acion.map(r=>r[5]),Object.entries(e.fotos).filter(x=>x[1].length).map(([k,l])=>[k,l.map(f=>f.dev)])]})")
+    # cada um numa coisa
+    for pg in (pc, cel): pg.evaluate("S.ab['sds:acion']=1;go('spont');document.querySelectorAll('.painel details').forEach(d=>d.open=true)"); pg.wait_for_timeout(150)
+    pc.click('[data-a="sdAdd"][data-k="acion"]'); pc.wait_for_timeout(100); pc.fill('[data-p="sd.ev.acion.0.5"]', "PC-1")
+    cel.evaluate("A.sdAdd({dataset:{k:'acion'}})"); cel.wait_for_timeout(100); cel.evaluate("(()=>{S.sd.ev.acion[0][5]='CEL-1';afterChange('sd')})()")
+    cel.locator('.sddev input[type=file][data-sdfoto="acion"]').first.set_input_files(img)
+    pc.evaluate("document.activeElement.blur()"); pc.wait_for_timeout(3500)
+    a, b, c = ver(pc), ver(cel), banco()
+    ok("item criado nos dois ao mesmo tempo: ficam os dois, iguais nos dois aparelhos e no banco", [sorted(a[1]), a == b, a == c], [["CEL-1", "PC-1"], True, True])
+    ok("a foto do celular continua no item do celular", a[2] and a[2][0][0] == "acion" and a[1][int(a[2][0][1][0])], "CEL-1")
+    # digitando no computador enquanto o celular manda coisas: a tela não troca no meio, e depois junta
+    pc.evaluate("go('sini')"); pc.wait_for_timeout(150)
+    campo = pc.locator('.painel [data-p="sd.resp"]').first; campo.click(); campo.press_sequentially("Ped", delay=40)
+    cel.evaluate("(()=>{S.sd.respCliente='Cliente X';afterChange('sd')})()"); pc.wait_for_timeout(1500)
+    ok("a tela não muda enquanto a pessoa digita", [pc.evaluate("document.activeElement.dataset.p"), pc.evaluate("S.sd.respCliente")], ["sd.resp", ""])
+    pc.keyboard.type("ro"); pc.evaluate("document.activeElement.blur()"); pc.wait_for_timeout(2600)
+    ok("campos diferentes: valem os dois, nos dois", [pc.evaluate("[S.sd.resp,S.sd.respCliente]"), cel.evaluate("[S.sd.resp,S.sd.respCliente]")], [["Pedro", "Cliente X"]] * 2)
+    # câmera aberta no celular enquanto a tela é redesenhada com dado do outro aparelho
+    cel.evaluate("go('spont');document.querySelectorAll('.painel details').forEach(d=>d.open=true)"); cel.wait_for_timeout(150)
+    i = cel.evaluate("S.sd.ev.acion.findIndex(r=>r[5]==='PC-1')")
+    with cel.expect_file_chooser() as fc: cel.evaluate(f"document.querySelector('.sddev input[data-sdfoto=acion][data-sddev=\"{i}\"]').click()")
+    pc.evaluate("(()=>{A.sdRm({dataset:{k:'acion',i:S.sd.ev.acion.findIndex(r=>r[5]==='CEL-1')}});flushAll()})()"); cel.wait_for_timeout(1500)
+    fc.value.set_files(img); cel.wait_for_timeout(2500)
+    a, b = ver(pc), ver(cel)
+    ok("foto tirada com a câmera aberta durante a troca de tela: entra, e no item certo", [a[1], a[2], a == b], [["PC-1"], [["acion", ["", "0"]]], True])
+    # celular sem sinal
+    cel.evaluate("window._at=DB.atualiza;DB.atualiza=async()=>{throw Object.assign(new Error('x'),{code:'unavailable'})};1")
+    cel.evaluate("(()=>{S.sd.ev.acion[0][6]='Subsolo';A.sdAdd({dataset:{k:'det'}});S.sd.ev.det[0][5]='DF SEM SINAL';afterChange('sd');flushAll()})()"); cel.wait_for_timeout(300)
+    pc.evaluate("(()=>{S.sd.ev.acion[0][5]='PC-1 NOVO';S.sd.horaFim='16:00';afterChange('sd');flushAll()})()"); pc.wait_for_timeout(500)
+    ok("sem sinal: avisa que está só no aparelho", cel.evaluate("saveLabel()"), "Guardado no aparelho, por enviar")
+    ok("o botão Atualizar não recarrega com coisa por enviar", bool(cel.evaluate("ATUALIZA.antes()")))
+    cel.reload(); cel.wait_for_timeout(2500); pc.wait_for_timeout(1500)
+    junto = [["PC-1 NOVO", "Subsolo"], "DF SEM SINAL", "16:00"]
+    olha = "[S.sd.ev.acion[0].slice(5,7),(S.sd.ev.det[0]||[])[5],S.sd.horaFim]"
+    ok("fechou o app sem sinal e abriu depois: o que faltava entra, sem apagar o do outro", [cel.evaluate(olha), pc.evaluate(olha)], [junto, junto])
+    ok("nada mais por enviar", [cel.evaluate("saveLabel()"), cel.evaluate("Object.keys(localStorage).filter(k=>k.startsWith('sdpend')).length")], ["Salvo", 0])
+    # aparelho ainda com o programa antigo grava o documento inteiro por cima
+    pc.evaluate("DB.get('sdaiEnsaios',S.sd.id).then(d=>{window._velho=d;S.sd.ev.press.push(['','','','','','PRESS NOVA','']);S.sd.obsX='1';afterChange('sd');flushAll()})"); pc.wait_for_timeout(900)
+    pc.evaluate("(()=>{const d=clone(_velho),j=JSON.parse(d.json);j.ev.aviso.push(['','AV VELHO','','','','']);d.json=JSON.stringify(j);return DB.set('sdaiEnsaios',d.id,d)})()"); pc.wait_for_timeout(2500)
+    olha = "[S.sd.ev.press.map(r=>r[5]).includes('PRESS NOVA'),S.sd.ev.aviso.some(r=>r[1]==='AV VELHO')]"
+    ok("programa antigo gravando por cima: nada se perde", [pc.evaluate(olha), cel.evaluate(olha)], [[True, True]] * 2)
+    # apagar foto vale nos dois; as outras ficam
+    n = pc.evaluate("S.sd.fotos.acion.length"); pc.evaluate("A.sdFotoDel({dataset:{k:'acion',i:0}})"); pc.wait_for_timeout(1500); cel.wait_for_timeout(500)
+    ok("foto apagada sai dos dois e só ela", [pc.evaluate("S.sd.fotos.acion.length"), cel.evaluate("S.sd.fotos.acion.length")], [n - 1] * 2)
+    # muita coisa ao mesmo tempo
+    for k in range(12):
+        for nome, pg in (("P", pc), ("C", cel)): pg.evaluate("([n,k])=>{S.sd.ev.det.push(['','','','','',n+k,'']);S.sd.fotos.det=S.sd.fotos.det||[];S.sd.fotos.det.push({id:'f_'+S.sd.id+'_'+n+k,w:1,h:1,med:'',dev:String(S.sd.ev.det.length-1),hora:n+k});afterChange('sd');if(k%3===0)flushAll()}", [nome, k])
+        pc.wait_for_timeout(60)
+    pc.wait_for_timeout(3500)
+    olha = "[S.sd.ev.det.map(r=>r[5]).sort().join(),S.sd.fotos.det.every(f=>S.sd.ev.det[+f.dev][5]===f.hora),S.sd.fotos.det.length]"
+    esp = [",".join(sorted([f"{n}{k}" for n in "PC" for k in range(12)] + ["DF SEM SINAL"])), True, 24]
+    ok("24 itens com foto criados nos dois ao mesmo tempo: todos, cada foto no seu", [pc.evaluate(olha), cel.evaluate(olha)], [esp, esp])
+    # botão Atualizar: volta para a mesma tela com tudo
+    antes = ver(cel); cel.evaluate("go('spress')"); cel.wait_for_timeout(150)
+    ok("botão Atualizar aparece no celular e no computador", [pc.is_visible("[data-atualiza]"), cel.is_visible("[data-atualiza]")], [True, True])
+    with cel.expect_navigation(): cel.click("[data-atualiza]")
+    cel.wait_for_timeout(2500)
+    ok("Atualizar: volta na mesma tela, com tudo", [cel.evaluate("S.view"), ver(cel) == antes], ["spress", True])
+    cel.route("**/simulado.html?atual*", lambda r: r.abort()); cel.evaluate("window._fica=1"); cel.click("[data-atualiza]"); cel.wait_for_timeout(1500)
+    ok("sem internet: não recarrega e avisa", [cel.evaluate("window._fica"), "Sem internet" in cel.inner_text("#toast"), cel.inner_text("[data-atualiza]")], [1, True, "Atualizar"])
+    # encerrado num aparelho: o outro fica sabendo
+    pc.evaluate("(()=>{S.sd.status='encerrado';sdSalvaEnsaio(S.sd)})()"); cel.wait_for_timeout(1500)
+    ok("encerrado num aparelho aparece encerrado no outro", cel.evaluate("[S.sd.status,!!sdEditavel()]"), ["encerrado", False])
+    ok("sem erro de JavaScript", pc.erros + cel.erros, [])
+    pc.context.close()
+
+# botão Atualizar no diário e no inventário
+def atualizar(nav):
+    print("Botão Atualizar")
+    pg = abre(nav, "index.html", "diario2:")
+    pg.evaluate("openCli('c1','pendencias')"); pg.wait_for_timeout(500)
+    with pg.expect_navigation(): pg.click("[data-atualiza]")
+    pg.wait_for_timeout(1500)
+    ok("diário volta no mesmo cliente e aba", pg.evaluate("[S.view,S.cli&&S.cli.id,S.tab]"), ["cliente", "c1", "pendencias"])
+    pg.evaluate("ATUALIZA.volta('diario')"); pg.reload(); pg.wait_for_timeout(1000)
+    ok("abrir normal começa no Início", pg.evaluate("S.view"), "home")
+    ok("sem erro (diário)", pg.erros, []); pg.context.close()
+    pg = abre(nav, "inventario.html?local=1", "inv-local:")
+    pg.evaluate("abreCliente('c1')"); pg.wait_for_timeout(400); pg.evaluate("S.aba='capacidade';render()")
+    with pg.expect_navigation(): pg.click("[data-atualiza]")
+    pg.wait_for_timeout(1500)
+    ok("inventário volta no mesmo cliente e aba", pg.evaluate("[S.view,S.cliId,S.aba]"), ["cliente", "c1", "capacidade"])
+    # versão nova publicada
+    pg.context.route("**/inventario.html?atual*", lambda r: r.fulfill(body='<script src="inventario.js?v=nova123"></script>', content_type="text/html"))
+    pg.reload(); pg.wait_for_timeout(10000)
+    ok("avisa que há versão nova", pg.is_visible("#avisoversao"))
+    ok("sem erro (inventário)", pg.erros, []); pg.context.close()
+
 srv = subprocess.Popen([sys.executable, "-m", "http.server", str(PORTA), "-d", str(RAIZ)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(0.8)
 try:
     with sync_playwright() as pw:
         nav = pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
-        for parte in (inventario, diario, simulado, seguranca, layout):
+        for parte in (inventario, diario, simulado, dois, atualizar, seguranca, layout):
             if len(sys.argv) < 2 or sys.argv[1] == parte.__name__: parte(nav)
         nav.close()
 finally:
